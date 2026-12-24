@@ -4,17 +4,10 @@
 
 import type { ReactNode } from 'react';
 import { STRINGS } from '../engine/constants.ts';
-import { load } from '../store.ts';
 import { play } from '../audio.ts';
 
-type Lang = keyof typeof STRINGS;
-
-/** The whole translatable surface of the game is under forty strings, because
- *  the core loop contains no words at all. */
 export function t(key: string): string {
-  const lang = load().settings.lang as Lang;
-  const table = STRINGS[lang] as Record<string, string> | undefined;
-  return table?.[key] ?? (STRINGS.en as Record<string, string>)[key] ?? key;
+  return (STRINGS as Record<string, string>)[key] ?? key;
 }
 
 export function Screen({ title, children, onBack }: {

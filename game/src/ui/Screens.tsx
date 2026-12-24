@@ -427,8 +427,6 @@ export function Settings({ onBack, go }: { onBack: () => void; go: (s: string) =
         )}
         <Choice label={t('lefthand')} value={s.settings.lefthand ? 1 : 0} onChange={(v) => set('lefthand', v === 1)}
           options={[{ value: 0, label: t('off') }, { value: 1, label: t('on') }]} />
-        <Choice label={t('language')} value={s.settings.lang} onChange={(v) => set('lang', v)}
-          options={[{ value: 'en', label: 'English' }, { value: 'sw', label: 'Kiswahili' }]} />
       </Stack>
 
       <Section>{t('account')}</Section>
@@ -555,7 +553,7 @@ export const Deleted = () => (
 export function Privacy({ onBack }: { onBack: () => void }) {
   return (
     <Screen title={t('privacy')} onBack={onBack}>
-      {PRIVACY[load().settings.lang].map((text) => (
+      {PRIVACY.map((text) => (
         <p key={text} className="mb-4 leading-relaxed">{text}</p>
       ))}
       <div className="mt-5 flex flex-col gap-2.5">

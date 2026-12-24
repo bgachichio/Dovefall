@@ -20,7 +20,6 @@ export interface Settings {
   lefthand: boolean;
   mode: 'kids' | 'easy' | 'normal' | 'hard' | 'pro';
   skin: string;
-  lang: 'en' | 'sw';
   theme: 'auto' | 'light' | 'dark';
   fontScale: 0 | 1 | 2 | 3;
 }
@@ -61,7 +60,7 @@ const DEFAULTS: Save = {
   tutorialDone: false,
   settings: {
     sfx: true, haptics: true, atmos: 2, flashing: false,
-    lefthand: false, mode: 'normal', skin: 'dove', lang: 'en',
+    lefthand: false, mode: 'normal', skin: 'dove',
     theme: 'auto', fontScale: 1,
   },
   name: '',

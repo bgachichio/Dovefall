@@ -680,5 +680,3 @@ Last export drill: (none yet — first live drill still owed)
   but it does mean a laptop shows a lot of sky.
 - **It does not wire Google sign-in.** The endpoints and the token verification
   are built and tested; the button is not. Guest play covers the whole loop.
-- **The Swahili strings were written by an agent, not a speaker.** Have someone
-  read them before the Kiswahili option ships.

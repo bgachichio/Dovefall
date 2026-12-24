@@ -449,7 +449,7 @@ describe('Dovefall in a browser', {
         bests: {}, feathers: 0, owned: ['dove'], tutorialDone: true,
         name: 'Tester', tag: '0001', token: 't', respawns: 0,
         settings: { sfx: false, haptics: false, atmos: 2, flashing: false, lefthand: false,
-          mode: 'normal', skin: 'dove', lang: 'en', theme: 'dark', fontScale: 1 },
+          mode: 'normal', skin: 'dove', theme: 'dark', fontScale: 1 },
       }));
     });
     const page = await ctx.newPage();
@@ -510,7 +510,7 @@ describe('Dovefall in a browser', {
         bests: {}, feathers: 0, owned: ['dove'], tutorialDone: true,
         name: 'Tester', tag: '0002', token: 't', respawns: 0,
         settings: { sfx: false, haptics: false, atmos: 2, flashing: false, lefthand: false,
-          mode: 'normal', skin: 'dove', lang: 'en', theme: 'dark', fontScale: 1 },
+          mode: 'normal', skin: 'dove', theme: 'dark', fontScale: 1 },
       }));
     });
     const page = await ctx.newPage();
@@ -1118,7 +1118,7 @@ describe('Dovefall in a browser', {
   });
 
   test('journey: deleting the account leaves nothing, here or on the server', async () => {
-    const g = await real({ feathers: 40, bests: { normal: 12 }, settings: { lang: 'en', mode: 'normal', fontScale: 2 } });
+    const g = await real({ feathers: 40, bests: { normal: 12 }, settings: { mode: 'normal', fontScale: 2 } });
     await g.open();
     await g.crash();
     await g.page.click('button:has-text("Back")');
@@ -1193,32 +1193,31 @@ describe('Dovefall in a browser', {
 
   test('journey: nothing runs off a 320 px screen, at any text size', async () => {
     for (const fontScale of [1, 3]) {
-      for (const lang of ['en', 'sw']) {
-        const g = await real({ bests: { normal: 12345 }, settings: { lang, fontScale, mode: 'normal' } }, { viewport: { width: 320, height: 568 } });
-        await g.open();
-        const wide = () => g.page.evaluate(() => [...document.querySelectorAll('button, .sky span')]
-          .filter((e) => e.offsetParent && getComputedStyle(e).visibility === 'visible')
-          .filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1 || e.scrollWidth > e.clientWidth + 1 && e.tagName === 'BUTTON'; })
-          .map((e) => e.textContent));
-        await g.page.click('button >> nth=0');
-        await g.page.waitForFunction(() => window.__dovefall.sim());
-        assert.deepEqual(await wide(), [], `HUD, ${lang}, size ${fontScale}`);
-        await shot(g.page, `320-hud-${lang}-${fontScale}`);
-        await g.page.goBack();
-        await g.page.waitForFunction(() => window.__dovefall.route() === 'title');
-        await g.page.click('button:has-text("Settings"), button:has-text("Mipangilio")');
-        assert.deepEqual(await wide(), [], `Settings, ${lang}, size ${fontScale}`);
-        await shot(g.page, `320-settings-${lang}-${fontScale}`);
-        await g.page.click('button:has-text("Privacy"), button:has-text("Faragha")');
-        assert.deepEqual(await wide(), [], `Privacy, ${lang}, size ${fontScale}`);
-        await shot(g.page, `320-privacy-${lang}-${fontScale}`);
-        await g.page.goBack();
-        await g.page.click('button:has-text("Delete my"), button:has-text("Futa akaunti")');
-        assert.deepEqual(await wide(), [], `Delete, ${lang}, size ${fontScale}`);
-        await g.page.locator('[role=alert]').scrollIntoViewIfNeeded();
-        await shot(g.page, `320-delete-${lang}-${fontScale}`);
-        await g.ctx.close();
-      }
+      // Older saves name a language the game no longer has. They read as English.
+      const g = await real({ bests: { normal: 12345 }, settings: { lang: 'sw', fontScale, mode: 'normal' } }, { viewport: { width: 320, height: 568 } });
+      await g.open();
+      const wide = () => g.page.evaluate(() => [...document.querySelectorAll('button, .sky span')]
+        .filter((e) => e.offsetParent && getComputedStyle(e).visibility === 'visible')
+        .filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1 || e.scrollWidth > e.clientWidth + 1 && e.tagName === 'BUTTON'; })
+        .map((e) => e.textContent));
+      await g.page.click('button >> nth=0');
+      await g.page.waitForFunction(() => window.__dovefall.sim());
+      assert.deepEqual(await wide(), [], `HUD, size ${fontScale}`);
+      await shot(g.page, `320-hud-${fontScale}`);
+      await g.page.goBack();
+      await g.page.waitForFunction(() => window.__dovefall.route() === 'title');
+      await g.page.click('button:has-text("Settings")');
+      assert.deepEqual(await wide(), [], `Settings, size ${fontScale}`);
+      await shot(g.page, `320-settings-${fontScale}`);
+      await g.page.click('button:has-text("Privacy")');
+      assert.deepEqual(await wide(), [], `Privacy, size ${fontScale}`);
+      await shot(g.page, `320-privacy-${fontScale}`);
+      await g.page.goBack();
+      await g.page.click('button:has-text("Delete my")');
+      assert.deepEqual(await wide(), [], `Delete, size ${fontScale}`);
+      await g.page.locator('[role=alert]').scrollIntoViewIfNeeded();
+      await shot(g.page, `320-delete-${fontScale}`);
+      await g.ctx.close();
     }
   });
 
