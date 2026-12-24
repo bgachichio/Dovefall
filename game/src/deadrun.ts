@@ -7,6 +7,7 @@
 
 import { Rng } from './engine/rng.ts';
 import { MODES, RESTART_MS } from './engine/constants.ts';
+import { isErased } from './store.ts';
 import type { Sim, Mode } from './engine/sim.ts';
 
 const KEY = 'dovefall.deadrun.v1';
@@ -21,7 +22,7 @@ const OWNER = Math.random().toString(36).slice(2);
 let saved = false;
 
 export function persistRun(s: Sim): void {
-  if (s.phase === 'ready' || s.tutorial) return;
+  if (s.phase === 'ready' || s.tutorial || isErased()) return;
   try {
     const { m: _m, rng, ...rest } = s;
     localStorage.setItem(KEY, JSON.stringify({

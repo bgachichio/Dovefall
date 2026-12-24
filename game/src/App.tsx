@@ -18,12 +18,12 @@ import * as api from './net/api.ts';
 import { bestFor, load, recordRun, save, setSetting } from './store.ts';
 import { Hud, CountdownOverlay } from './ui/Hud.tsx';
 import { DeathPanel } from './ui/Death.tsx';
-import { Account, Credits, Leaderboard, NameScreen, Pause, Respawns, Settings, Title, Wardrobe } from './ui/Screens.tsx';
+import { Account, Credits, Deleted, Leaderboard, NameScreen, Pause, Privacy, Respawns, Settings, Title, Wardrobe } from './ui/Screens.tsx';
 import { buzz, gatePitch, play as playSound } from './audio.ts';
 import { applyChrome, watchSystemTheme } from './chrome.ts';
 import { claimRun, persistRun, takeRun } from './deadrun.ts';
 
-type Route = 'title' | 'name' | 'run' | 'board' | 'settings' | 'credits' | 'wardrobe' | 'account' | 'respawns';
+type Route = 'title' | 'name' | 'run' | 'board' | 'settings' | 'credits' | 'wardrobe' | 'account' | 'respawns' | 'privacy' | 'deleted';
 
 /**
  * Was this page load the redirect back from Paystack's hosted page?
@@ -209,7 +209,7 @@ export default function App() {
   useEffect(() => {
     history.pushState({ dovefall: true }, '');
     const pop = () => {
-      const atRoot = routeRef.current === 'title';
+      const atRoot = routeRef.current === 'title' || routeRef.current === 'deleted';
       if (atRoot) { history.back(); return; }
       history.pushState({ dovefall: true }, '');
       if (routeRef.current === 'run') {
@@ -496,7 +496,7 @@ export default function App() {
         )}
       </div>
       {route === 'name' && (
-        <NameScreen onDone={() => { save({ tutorialDone: false }); startRun({ tutorial: true }); }} />
+        <NameScreen onDone={() => { save({ tutorialDone: false }); startRun({ tutorial: true }); }} go={go} />
       )}
       {route === 'title' && (
         <Title
@@ -510,6 +510,8 @@ export default function App() {
       {route === 'respawns' && <Respawns onBack={back} justPaid={justPaid} waiting={sim?.phase === 'dead'} onCredited={onCredited} />}
       {route === 'settings' && <Settings onBack={back} go={go} />}
       {route === 'account' && <Account onBack={back} />}
+      {route === 'deleted' && <Deleted />}
+      {route === 'privacy' && <Privacy onBack={back} />}
       {route === 'wardrobe' && <Wardrobe onBack={back} />}
       {route === 'credits' && <Credits onBack={back} />}
     </div>

@@ -140,8 +140,13 @@ test('erasure leaves nothing that names the player', async () => {
   const env = makeEnv();
   const p = await guest(env, 1);
   await submit(env, p.token, { score: 900, duration_ms: 1000 });   // logged as a reject
+  await store.recordPayment(env.DB, {
+    reference: 'ref_1', playerId: p.id, amount: 5000, currency: 'KES', status: 'credited', rawCode: 'K7M2QX9F', now: 1, hearts: 3,
+  });
   await call(worker, env, 'DELETE', '/v1/me', { token: p.token });
-  for (const t of ['bests', 'daily', 'saves', 'devices', 'rejects']) {
+  assert.deepEqual({ ...env.DB._raw.prepare('SELECT amount, player_id, raw_code FROM payments').get() },
+    { amount: 5000, player_id: null, raw_code: null }, 'the money is still accounted for');
+  for (const t of ['bests', 'daily', 'saves', 'devices', 'rejects', 'payments']) {
     assert.equal(env.DB._raw.prepare(`SELECT COUNT(*) n FROM ${t} WHERE player_id = ?`).get(p.id).n, 0, t);
   }
 });

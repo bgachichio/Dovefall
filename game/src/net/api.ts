@@ -8,7 +8,7 @@
 //   3. The local save is authoritative. The server is where scores go to be
 //      compared, not where they are kept.
 
-import { load, save } from '../store.ts';
+import { erase, load, save } from '../store.ts';
 import { todayKey } from '../engine/rng.ts';
 
 /**
@@ -92,6 +92,10 @@ let signingIn: Promise<unknown> | null = null;
 const ensureSession = () =>
   (signingIn ??= signInGuest().finally(() => { signingIn = null; }));
 
+/** Set while an account is being deleted, and after: a call that signed in again
+ *  now would make a new account out of the old one's ashes. */
+let closing = false;
+
 /**
  * One request, with a session behind it.
  *
@@ -100,13 +104,13 @@ const ensureSession = () =>
  * the account, and a fresh one when it does not. Either way the game goes on.
  */
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (!online()) throw new Error('offline');
+  if (!online() || closing) throw new Error('offline');
   if (PUBLIC.test(path)) return request<T>(path, init);
   if (!load().token) await ensureSession();
   try {
     return await request<T>(path, init);
   } catch (e) {
-    if ((e as { status?: number }).status !== 401) throw e;
+    if ((e as { status?: number }).status !== 401 || closing) throw e;
     await ensureSession();
     return request<T>(path, init);
   }
@@ -345,3 +349,34 @@ export async function claimRecovery(code: string): Promise<Me> {
 export const signOutOthers = () =>
   call<{ removed: boolean; count: number; token?: string }>('/v1/devices', { method: 'DELETE' })
     .then((r) => { if (r.token) save({ token: r.token }); return r; });
+
+/** Delete the account, then everything about it on this phone. False means this
+ *  phone had already been signed out of it, and nothing was deleted. */
+export async function deleteAccount(): Promise<boolean> {
+  const { token, tag } = load();
+  const send = () => {
+    closing = true;
+    return request('/v1/me', { method: 'DELETE' }, 6000);
+  };
+  try {
+    if (!token) await ensureSession();
+    try {
+      await send();
+    } catch (e) {
+      const { status, body } = e as { status?: number; body?: { error?: string } };
+      // Already gone: an earlier try worked and only its reply was lost.
+      if (body?.error !== 'unknown_player') {
+        if (status !== 401) throw e;
+        closing = false;
+        await ensureSession();
+        if (tag && load().tag !== tag) return false;
+        await send();
+      }
+    }
+    erase();
+    return true;
+  } catch (e) {
+    closing = false;
+    throw e;
+  }
+}

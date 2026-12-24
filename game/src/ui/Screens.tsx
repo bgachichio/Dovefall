@@ -9,6 +9,7 @@ import { load, save, setSetting, bestFor } from '../store.ts';
 import { applyChrome } from '../chrome.ts';
 import { SKINS, MODE_ORDER, VERSION } from '../engine/constants.ts';
 import { pad5 } from './Hud.tsx';
+import { PRIVACY } from './privacy.ts';
 
 // ------------------------------------------------------------------ title
 export function Title({ streak, onPlay, onDaily, go }: {
@@ -66,7 +67,7 @@ const Stat = ({ label, value, accent }: { label: string; value: string; accent?:
 );
 
 // ------------------------------------------------------- name (first run)
-export function NameScreen({ onDone }: { onDone: () => void }) {
+export function NameScreen({ onDone, go }: { onDone: () => void; go: (s: string) => void }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [typed, setTyped] = useState('');
 
@@ -110,6 +111,9 @@ export function NameScreen({ onDone }: { onDone: () => void }) {
           {t('savename')}
         </Button>
       </Stack>
+      <div className="mt-7">
+        <Button small onClick={() => go('privacy')}>{t('privacy')}</Button>
+      </div>
     </Screen>
   );
 }
@@ -436,10 +440,44 @@ export function Settings({ onBack, go }: { onBack: () => void; go: (s: string) =
 
       <Section>{t('about')}</Section>
       <Stack>
+        <Button onClick={() => go('privacy')}>{t('privacy')}</Button>
         <Button onClick={() => go('credits')}>{t('credits')}</Button>
       </Stack>
       <Note>{t('version')} {VERSION}</Note>
+      <DeleteAccount onDeleted={() => go('deleted')} />
     </Screen>
+  );
+}
+
+function DeleteAccount({ onDeleted }: { onDeleted: () => void }) {
+  const s = load();
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const go = () => {
+    setBusy(true);
+    setMsg(null);
+    api.deleteAccount()
+      .then((done) => { if (done) onDeleted(); else { setSure(false); setMsg(t('deletemoved')); } })
+      .catch(() => setMsg(t('deletefailed')))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="mt-7">
+      {!sure ? <Button onClick={() => { setMsg(null); setSure(true); }}>{t('deleteacct')}</Button> : (
+        <div role="group" aria-label={t('deleteacct')} ref={(el) => el?.scrollIntoView({ block: 'end' })}>
+          <p role="alert" className="mb-3 leading-relaxed">
+            {t('deletewarn').replace('{who}', `${s.name} ${s.tag}`.trim() || t('guest')).replace('{hearts}', String(s.respawns))}
+          </p>
+          {/* Keep comes first, so the second half of a double tap is harmless. */}
+          <Stack>
+            <Button primary disabled={busy} onClick={() => setSure(false)}>{t('deleteno')}</Button>
+            <Button disabled={busy} onClick={go}>{t('deleteyes')}</Button>
+          </Stack>
+        </div>
+      )}
+      <Status>{msg}</Status>
+    </div>
   );
 }
 
@@ -500,6 +538,30 @@ export function Account({ onBack }: { onBack: () => void }) {
       </Button>
 
       <Status>{msg}</Status>
+    </Screen>
+  );
+}
+
+export const Deleted = () => (
+  <Screen title={t('gone')}>
+    <Note>{t('gonenote')}</Note>
+    <div className="mt-5">
+      <Button primary onClick={() => location.reload()}>{t('startagain')}</Button>
+    </div>
+  </Screen>
+);
+
+// ------------------------------------------------------------- privacy
+export function Privacy({ onBack }: { onBack: () => void }) {
+  return (
+    <Screen title={t('privacy')} onBack={onBack}>
+      {PRIVACY[load().settings.lang].map((text) => (
+        <p key={text} className="mb-4 leading-relaxed">{text}</p>
+      ))}
+      <div className="mt-5 flex flex-col gap-2.5">
+        <Button onClick={() => { location.href = 'mailto:brian@gachichio.org?subject=Dovefall%20privacy'; }}>{t('emailus')}</Button>
+        <Link href="https://www.odpc.go.ke">{t('commissioner')}</Link>
+      </div>
     </Screen>
   );
 }

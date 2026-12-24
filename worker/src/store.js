@@ -187,11 +187,12 @@ export async function logReject(db, { playerId, mode, score, durationMs, reason,
 /**
  * Right to erasure, all or nothing. Bests, daily, saves and devices cascade
  * from the player row; rejects carry no foreign key, so they go by name.
- * Payments stay: they are the audit trail for real money.
+ * Payments stay, as the audit trail for real money, but no longer say whose.
  */
 export async function deletePlayer(db, playerId) {
   await db.batch([
     db.prepare('DELETE FROM rejects WHERE player_id = ?1').bind(playerId),
+    db.prepare('UPDATE payments SET player_id = NULL, raw_code = NULL WHERE player_id = ?1').bind(playerId),
     db.prepare('DELETE FROM players WHERE id = ?1').bind(playerId),
   ]);
 }

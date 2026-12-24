@@ -86,7 +86,7 @@ function newInstallId(): string {
 let cached: Save | null = null;
 // Another tab wrote. Re-read before the next save, or this one's old copy wins.
 if (typeof window !== 'undefined') {
-  window.addEventListener('storage', (e) => { if (e.key === KEY) cached = null; });
+  window.addEventListener('storage', (e) => { if (e.key === KEY && !erased) cached = null; });
 }
 
 export function load(): Save {
@@ -107,7 +107,23 @@ export function load(): Save {
   return s;
 }
 
+let erased = false;
+/** True once the account is deleted. Nothing is written again until a reload. */
+export const isErased = () => erased;
+
+/** Forget the player. How this phone looks, sounds and reads is not about them. */
+export function erase(): void {
+  const { settings } = load();
+  cached = { ...DEFAULTS, settings: { ...settings, skin: DEFAULTS.settings.skin }, installId: newInstallId() };
+  erased = true;
+  try {
+    for (const k of ['dovefall.deadrun.v1', 'tally.vid', 'tally.at']) localStorage.removeItem(k);
+    localStorage.setItem(KEY, JSON.stringify(cached));
+  } catch { /* nothing was kept */ }
+}
+
 export function save(patch: Partial<Save>): Save {
+  if (erased) return load(); // a reply still in the air must not bring them back
   const next = { ...load(), ...patch, rev: load().rev + 1 };
   cached = next;
   try { localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* nothing to do */ }

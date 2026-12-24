@@ -259,6 +259,12 @@ export const STRINGS = {
 		"alltime": "All time", "you": "You", "saved": "Saved",
 		"nohearts": "Paid but no hearts? Email us", "noflights": "Nobody has flown here yet.", "nonet": "No connection. Everything you have flown is safe on this phone.",
 		"offline": "Offline — make one up instead.",
+		"privacy": "Privacy", "emailus": "Email us", "commissioner": "Data Protection Commissioner",
+		"deleteacct": "Delete my account", "deleteyes": "Delete it for good", "deleteno": "Keep my account",
+		"deletewarn": "{who} goes for good, with every score, feather, skin and {hearts} ♥. No recovery code brings it back. If you use a second phone, delete there too.",
+		"deletefailed": "No connection. Nothing was deleted on this phone. Try again in a moment.",
+		"deletemoved": "This phone was already signed out of that account. Nothing was deleted.",
+		"gone": "Your account is deleted", "gonenote": "You can close this page. Flying again starts a new, empty account.", "startagain": "Start again",
 	},
 	"sw": {
 		"play": "Ruka", "daily": "Anga la Leo", "wardrobe": "Nguo",
@@ -294,6 +300,12 @@ export const STRINGS = {
 		"alltime": "Wakati wote", "you": "Wewe", "saved": "Imehifadhiwa",
 		"nohearts": "Umelipa bila mioyo? Tuandikie", "noflights": "Bado hakuna aliyeruka hapa.", "nonet": "Hakuna mtandao. Kila ulichoruka kipo salama kwenye simu hii.",
 		"offline": "Nje ya mtandao — buni jina lako.",
+		"privacy": "Faragha", "emailus": "Tuandikie", "commissioner": "Kamishna wa Ulinzi wa Data",
+		"deleteacct": "Futa akaunti yangu", "deleteyes": "Ifute kabisa", "deleteno": "Baki na akaunti",
+		"deletewarn": "{who} itafutwa kabisa, pamoja na alama, manyoya, nguo na {hearts} ♥. Hakuna msimbo wa kuirudisha. Kama una simu ya pili, futa huko pia.",
+		"deletefailed": "Hakuna mtandao. Hakuna kilichofutwa kwenye simu hii. Jaribu tena baadaye kidogo.",
+		"deletemoved": "Simu hii ilikuwa imeshatolewa kwenye akaunti hiyo. Hakuna kilichofutwa.",
+		"gone": "Akaunti yako imefutwa", "gonenote": "Unaweza kufunga ukurasa huu. Ukiruka tena utaanza akaunti mpya, tupu.", "startagain": "Anza upya",
 	},
 } as const;
 

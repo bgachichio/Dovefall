@@ -1117,6 +1117,80 @@ describe('Dovefall in a browser', {
     await g.ctx.close();
   });
 
+  test('journey: deleting the account leaves nothing, here or on the server', async () => {
+    const g = await real({ feathers: 40, bests: { normal: 12 }, settings: { lang: 'en', mode: 'normal', fontScale: 2 } });
+    await g.open();
+    await g.crash();
+    await g.page.click('button:has-text("Back")');
+    const gone = async () => {
+      await g.page.click('button:has-text("Settings")');
+      await g.page.click('button:has-text("Delete my account")');
+    };
+    await g.page.evaluate(() => { for (const k of ['dovefall.deadrun.v1', 'tally.vid', 'tally.at']) localStorage.setItem(k, '1'); });
+    await gone();
+    const { id } = g.sql('SELECT id FROM players')[0];
+    assert.match(await g.page.locator('[role=alert]').innerText(), new RegExp(`Real ${(await g.saved()).tag} goes`));
+    const seen = await g.page.locator('button:has-text("Delete it for good")').boundingBox();
+    const bar = await g.page.locator('button:has-text("Back")').boundingBox();
+    assert.ok(seen.y + seen.height <= bar.y, 'the choice opened out of sight');
+    await shot(g.page, 'delete-confirm');
+    await g.page.click('button:has-text("Keep my account")');
+    assert.equal(g.sql('SELECT id FROM players').length, 1);
+
+    // No signal: nothing goes, and it says so.
+    g.net.down = true;
+    await g.page.click('button:has-text("Delete my account")');
+    await g.page.click('button:has-text("Delete it for good")');
+    await g.page.waitForSelector('text=No connection');
+    assert.equal((await g.saved()).feathers >= 40, true, 'a failed delete wiped the phone');
+    g.net.down = false;
+
+    // The first try works but its reply is lost; the second finds it gone.
+    await g.ctx.route('**/v1/me', async (route) => {
+      if (route.request().method() !== 'DELETE') return route.fallback();
+      const r = route.request();
+      await worker.fetch(new Request(r.url(), { method: 'DELETE', headers: await r.allHeaders() }), g.env, {});
+      return route.abort();
+    }, { times: 1 });
+    await g.page.click('button:has-text("Delete it for good")');
+    await g.page.waitForSelector('text=No connection');
+    await g.page.waitForFunction(() => ![...document.querySelectorAll('button')].some((b) => b.disabled));
+    await g.page.click('button:has-text("Delete it for good")');
+    await g.page.waitForSelector('text=Your account is deleted');
+    await shot(g.page, 'delete-done');
+    assert.equal(g.sql('SELECT id FROM players').length, 0, 'the delete made a new account');
+    for (const { name, sql } of g.sql("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")) {
+      const col = name === 'players' ? 'id' : /player_id/.test(sql) && 'player_id';
+      if (col) assert.equal(g.sql(`SELECT COUNT(*) n FROM ${name} WHERE ${col} = ?`, id)[0].n, 0, `${name} still knows the player`);
+    }
+    assert.deepEqual(await g.page.evaluate(() => Object.keys(localStorage)), ['dovefall.v1']);
+    const left = await g.saved();
+    assert.deepEqual([left.name, left.tag, left.token, left.feathers, left.bests, left.settings.fontScale], ['', '', '', 0, {}, 2]);
+    assert.notEqual(left.installId, '66666666-1111-4111-8111-111111111111');
+
+    await g.page.click('button:has-text("Start again")');
+    await g.page.waitForSelector('text=What shall we call you?');
+    await g.page.click('button:has-text("Privacy")');
+    await g.page.waitForSelector('text=We keep your name');
+    await g.page.click('button:has-text("Back")');
+    await g.page.waitForSelector('text=What shall we call you?');
+    assert.notEqual(g.sql('SELECT id FROM players')[0]?.id, id);
+    await g.ctx.close();
+  });
+
+  test('journey: a phone signed out of an account cannot delete it, or a stranger', async () => {
+    const g = await real({});
+    await g.open();
+    await g.page.click('button:has-text("Settings")');
+    await g.page.click('button:has-text("Delete my account")');
+    // The other phone signs this one out while it is deciding.
+    g.env.DB._raw.exec("DELETE FROM devices; UPDATE players SET session_epoch = 2, device_id = NULL");
+    await g.page.click('button:has-text("Delete it for good")');
+    await g.page.waitForSelector('text=Nothing was deleted');
+    assert.equal(g.sql('SELECT id FROM players').length, 2);
+    await g.ctx.close();
+  });
+
   test('journey: nothing runs off a 320 px screen, at any text size', async () => {
     for (const fontScale of [1, 3]) {
       for (const lang of ['en', 'sw']) {
@@ -1135,6 +1209,14 @@ describe('Dovefall in a browser', {
         await g.page.click('button:has-text("Settings"), button:has-text("Mipangilio")');
         assert.deepEqual(await wide(), [], `Settings, ${lang}, size ${fontScale}`);
         await shot(g.page, `320-settings-${lang}-${fontScale}`);
+        await g.page.click('button:has-text("Privacy"), button:has-text("Faragha")');
+        assert.deepEqual(await wide(), [], `Privacy, ${lang}, size ${fontScale}`);
+        await shot(g.page, `320-privacy-${lang}-${fontScale}`);
+        await g.page.goBack();
+        await g.page.click('button:has-text("Delete my"), button:has-text("Futa akaunti")');
+        assert.deepEqual(await wide(), [], `Delete, ${lang}, size ${fontScale}`);
+        await g.page.locator('[role=alert]').scrollIntoViewIfNeeded();
+        await shot(g.page, `320-delete-${lang}-${fontScale}`);
         await g.ctx.close();
       }
     }
