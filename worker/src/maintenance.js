@@ -101,9 +101,10 @@ export async function measure(db, now) {
   const observedReads = players.total * 20;
   const projectedReads = projectDaily(observedReads, hoursElapsed);
 
-  // ~300 bytes a row is measured from the schema's actual column widths.
-  const estBytes =
-    (players.total + bests.total + daily.total) * 300;
+  // D1 reports the file's real size on any query. The rest is a floor for a
+  // database that does not: rows only, no replays or saves.
+  const { meta } = await db.prepare('SELECT 1').run();
+  const estBytes = Number(meta?.size_after) || (players.total + bests.total + daily.total) * 300;
 
   // 1: on course to run out, so drop what nobody would miss. 2: nearly out, so
   // new accounts wait too. A burst of sign-ups alone is only ever a forecast.

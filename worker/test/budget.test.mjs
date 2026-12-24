@@ -223,3 +223,18 @@ test('the save window widens rather than closing when shedding', async () => {
   assert.equal(second.status, 429);
   assert.ok(second.json.retry_after > 30, 'the window widened past the normal 30s');
 });
+
+test('health is not ok when the database does not answer', async () => {
+  const env = makeEnv();
+  env.DB = { prepare() { throw new Error('D1 is down'); } };
+  const r = await call(worker, env, 'GET', '/v1/health');
+  assert.equal(r.status, 503);
+});
+
+test('storage is measured, not guessed, when D1 reports it', async () => {
+  const { DB } = makeEnv();
+  const prepare = DB.prepare;
+  DB.prepare = (sql) => (sql === 'SELECT 1' ? { run: async () => ({ meta: { size_after: 123456 } }) } : prepare(sql));
+  assert.equal((await measure(DB, 1_800_000_000)).estBytes, 123456);
+  assert.equal(LIMITS.d1_storage_bytes, 500 * 1024 * 1024);
+});

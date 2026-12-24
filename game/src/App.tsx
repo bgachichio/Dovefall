@@ -59,9 +59,9 @@ export default function App() {
   const [restored] = useState(takeRun);
   const simRef = useRef<Sim | null>(restored);
   const [route, setRoute] = useState<Route>(
-    !stored.tutorialDone ? 'name'
-      : restored?.phase === 'play' ? 'run'
-        : justPaid || restored ? 'respawns' : 'title',
+    restored?.phase === 'play' ? 'run'
+      : justPaid || restored ? 'respawns'
+        : stored.tutorialDone ? 'title' : 'name',
   );
   /** The listeners below are created once; this is how they read the live route. */
   const routeRef = useRef<Route>(route);
@@ -215,7 +215,7 @@ export default function App() {
       if (routeRef.current === 'run') {
         if (pausedRef.current) { resume(); return; }
         if (simRef.current?.phase === 'play') { doPause(); return; }
-        backToTitle();
+        leave();
         return;
       }
       back();
@@ -294,18 +294,15 @@ export default function App() {
     setRoute('run');
   }, []);
 
-  // Submit on death. Fire and forget: the local best is already written.
+  // Bank on death, or on leaving a flight early. Fire and forget: the local best
+  // is already written.
   //
   // A restored dead run already went through this once, before the trip to
   // Paystack and back — recordRun() already banked its feathers, and the
   // server already has it. Seeding this to the restored diedAt is what
   // stops the exact same death from being recorded and submitted twice.
   const submitted = useRef(restored?.phase === 'dead' ? restored.diedAt : 0);
-  useEffect(() => {
-    const s = simRef.current;
-    if (!s || phase !== 'dead' || submitted.current === s.diedAt) return;
-    submitted.current = s.diedAt;
-
+  const bank = (s: Sim) => {
     const pb = recordRun(s.mode, s.score, s.feathers);
     setEarned(s.feathers);
     s.feathers = 0; // banked: a continued run must not pay out the same ones again
@@ -334,6 +331,12 @@ export default function App() {
       }
       if (r.personal_best) setTop10(r.top_ten ? s.mode : null);
     }).catch(() => { /* the score is safe on this phone */ });
+  };
+  useEffect(() => {
+    const s = simRef.current;
+    if (!s || phase !== 'dead' || submitted.current === s.diedAt) return;
+    submitted.current = s.diedAt;
+    bank(s);
   }, [phase]);
 
   // Where Back goes.
@@ -371,7 +374,6 @@ export default function App() {
     setMutedState(!load().settings.sfx);
   }, []);
   const backToTitle = () => {
-    claimRun();
     pausedRef.current = false;
     setPaused(false);
     simRef.current = null;
@@ -379,6 +381,13 @@ export default function App() {
     routeRef.current = 'title';
     setRoute('title');
     setMutedState(!load().settings.sfx);
+  };
+
+  /** Leaving on purpose. A flight still in the air keeps what it has earned. */
+  const leave = () => {
+    const s = simRef.current;
+    if (claimRun() && s && s.phase !== 'dead' && (s.tutorial || s.score > 0)) bank(s);
+    backToTitle();
   };
 
   const onRespawn = useCallback(() => {
@@ -473,7 +482,7 @@ export default function App() {
             name={stored.name}
             tag={stored.tag}
             onRetry={() => startRun({ daily: sim.daily })}
-            onHome={backToTitle}
+            onHome={leave}
             onRespawn={onRespawn}
             onBuy={() => { window.tally?.click('buy-hearts'); persistRun(sim); go('respawns'); }}
           />
@@ -481,7 +490,7 @@ export default function App() {
         {paused && (
           <Pause
             onResume={resume}
-            onQuit={backToTitle}
+            onQuit={leave}
             go={go}
           />
         )}

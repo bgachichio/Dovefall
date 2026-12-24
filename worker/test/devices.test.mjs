@@ -158,3 +158,27 @@ test('malformed device ids are refused by the drop route', async () => {
     assert.equal(r.status, 400, `accepted: ${JSON.stringify(device_id)}`);
   }
 });
+
+test('signing the other phone out also kills a code it may have issued', async () => {
+  const env = makeEnv();
+  const owner = await guest(env, PHONE, 'Owner');
+  const thief = await addDevice(env, owner.token, LAPTOP);
+  const { json: stolen } = await call(worker, env, 'POST', '/v1/recovery/issue', { token: thief.token });
+  const out = await call(worker, env, 'DELETE', '/v1/devices', {
+    token: owner.token, device: PHONE,
+  });
+  assert.equal(out.json.count, 1, out.text);
+  const back = await call(worker, env, 'POST', '/v1/recovery/claim', { body: { code: stolen.code, device_id: LAPTOP } });
+  assert.notEqual(back.status, 200, 'the thief cannot come back with it');
+});
+
+test('signing in over and over from one phone writes once, then is refused', async () => {
+  const env = makeEnv();
+  await guest(env, PHONE);
+  const before = env.DB._raw.prepare('SELECT total_changes() n').get().n;
+  for (let i = 0; i < 20; i++) await guest(env, PHONE);
+  assert.equal(env.DB._raw.prepare('SELECT total_changes() n').get().n, before);
+  env.LIMITER = { limit: async () => ({ success: false }) };
+  const r = await call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id: PHONE } });
+  assert.equal(r.status, 429);
+});

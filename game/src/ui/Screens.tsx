@@ -214,6 +214,8 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
   const [info, setInfo] = useState<api.RespawnInfo | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  // Only someone who has paid, or says so, is told a payment is being confirmed.
+  const [paid, setPaid] = useState(justPaid);
   const [credited, setCredited] = useState<number | null>(null);
 
   // What the balance was before this payment, and the timers doing the
@@ -341,6 +343,7 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
           <Button
             onClick={() => {
               setMsg('Looking…');
+              setPaid(true);
               checkOnce().finally(() => setMsg(null));
               // One explicit check right now, then keep watching for a
               // while in case the webhook is still in flight — the same
@@ -355,7 +358,7 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
       </div>
       <Status>{msg}</Status>
       <Note>
-        {checking
+        {checking && paid
           ? 'Confirming with Paystack — this takes a few seconds.'
           : <>Tapping “{t('paynow')}” takes you to Paystack in this tab; paying brings
               you straight back here, already credited. If it doesn't, tap
@@ -491,8 +494,8 @@ export function Account({ onBack }: { onBack: () => void }) {
 
       <Section>Phones</Section>
       <Note>Two phones at a time. This signs out the other one and leaves you flying.</Note>
-      <Button disabled={busy} onClick={() => ask(api.signOutOthers()
-        .then((r) => (r.removed ? 'Done — this is the only phone now.' : 'Nothing to do: this is your only phone.')))}>
+      <Button disabled={busy} onClick={() => { setCode(null); ask(api.signOutOthers()
+        .then((r) => `${r.removed ? 'Done — this' : 'This'} is your only phone now. Get a new recovery code above: an old one may not work.`)); }}>
         Sign out my other phone
       </Button>
 

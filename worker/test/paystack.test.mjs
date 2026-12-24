@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import worker from '../src/index.js';
 import { makeEnv, call } from './harness.mjs';
 import { normalisePayCode, mintPayCode, judgeCharge, extractPayCode } from '../src/paystack.js';
@@ -165,6 +166,34 @@ test('an unknown or missing code is recorded for manual rescue', async () => {
 
   const none = await webhook(env, charge({ reference: 'ref_nocode' }));
   assert.equal(none.json.status, 'no_player');
+
+  const resent = await webhook(env, charge({ code: 'ZZZZZZZZ', reference: 'ref_lost' }));
+  assert.deepEqual([resent.json.status, resent.json.duplicate], ['no_player', true]);
+});
+
+test('a code inside a sentence is still found, and a sentence without one is not', async () => {
+  const env = envWithPay();
+  const { token } = await guest(env);
+  const code = await payCodeFor(env, token);
+  const r = await webhook(env, charge({ code: `personal code: ${code.toLowerCase()}.`, reference: 'ref_words' }));
+  assert.equal(r.json.status, 'credited');
+  env.DB._raw.prepare("UPDATE players SET pay_code = 'KXMQZRTW'").run();
+  const plain = await webhook(env, charge({ code: 'KXMQZRTW for dovefall', reference: 'ref_letters' }));
+  assert.equal(plain.json.status, 'credited', 'a code with no digit in it');
+  assert.equal(judgeCharge(charge({ code: 'for my dove game' }).data).status, 'no_player');
+});
+
+test('the by-hand rescue in DEPLOY.md credits once, however often it is run', async () => {
+  const env = envWithPay();
+  const { token } = await guest(env);
+  const code = await payCodeFor(env, token);
+  await webhook(env, charge({ reference: 'ref_help' }));
+  const sql = readFileSync(new URL('../../DEPLOY.md', import.meta.url), 'utf8')
+    .match(/UPDATE players SET respawns = respawns \+ 3[\s\S]*?'\$CODE'\);/)[0]
+    .replaceAll('$CODE', code).replaceAll('$REF', 'ref_help');
+  for (let i = 0; i < 2; i++) env.DB._raw.exec(sql);
+  assert.equal((await call(worker, env, 'GET', '/v1/me', { token })).json.player.respawns, 3);
+  assert.equal(env.DB._raw.prepare("SELECT status FROM payments WHERE reference = 'ref_help'").get().status, 'credited');
 });
 
 test('the code survives being typed into a differently named field', async () => {

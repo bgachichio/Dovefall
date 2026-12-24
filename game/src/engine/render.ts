@@ -9,7 +9,7 @@
 import {
   CHAPTERS, SKINS, DOVE_FRAMES, GROUND_HZ, AIR_HZ, GATE_PATTERN, LANDMARKS,
   DOVE_W, DOVE_H, ATMOS_BACKDROP, ATMOS_OBSTACLE, FLASH_ALPHA_MAX,
-  LIGHT_MIN, LIGHT_MAX, DUSK_WARM, DAY_LENGTH_PX,
+  LIGHT_MIN, LIGHT_MAX, DUSK_WARM, DAY_LENGTH_PX, RIM, HORIZON, SHORE,
 } from './constants.ts';
 import { VW, VH, GROUND, curSpd, dsize, doveW, doveH, gateW, type Sim } from './sim.ts';
 import { drawFx, shakeOffset } from './fx.ts';
@@ -20,28 +20,31 @@ type Sprite = readonly string[];
 
 const cache = new Map<string, HTMLCanvasElement>();
 
-/** Rasterise a text sprite once. `px` is the size of one sprite pixel. */
-function raster(key: string, map: Sprite, pal: Palette, px: number): HTMLCanvasElement {
+/** Rasterise a text sprite once. `px` is the size of one sprite pixel. With a
+ *  `rim`, the shape is traced one sprite pixel wide, so it is that much bigger
+ *  on every side. */
+function raster(key: string, map: Sprite, pal: Palette, px: number, rim = 0): HTMLCanvasElement {
   const id = `${key}|${px}|${Object.values(pal).join('')}`;
   const hit = cache.get(id);
   if (hit) return hit;
 
   const w = Math.max(...map.map((r) => r.length));
   const c = document.createElement('canvas');
-  c.width = Math.max(1, w * px);
-  c.height = Math.max(1, map.length * px);
+  c.width = Math.max(1, (w + rim * 2) * px);
+  c.height = Math.max(1, (map.length + rim * 2) * px);
   const g = c.getContext('2d')!;
   g.imageSmoothingEnabled = false;
-  for (let row = 0; row < map.length; row++) {
-    const line = map[row];
+  const paint = (pass: string | null) => map.forEach((line, row) => {
     for (let col = 0; col < line.length; col++) {
-      const ch = line[col];
-      const colour = pal[ch];
+      const colour = pal[line[col]];
       if (!colour) continue;
-      g.fillStyle = colour;
-      g.fillRect(col * px, row * px, px, px);
+      g.fillStyle = pass ?? colour;
+      if (pass) g.fillRect(col * px, row * px, px * 3, px * 3);
+      else g.fillRect((col + rim) * px, (row + rim) * px, px, px);
     }
-  }
+  });
+  if (rim) paint(RIM);
+  paint(null);
   // The cache is unbounded only in theory: sprites x skins x one pixel size.
   if (cache.size > 200) cache.clear();
   cache.set(id, c);
@@ -138,8 +141,11 @@ function mixLook(from: number, to: number, t: number, phase: number): Look {
  * world where it is NOW, rather than where that tick left it, is what makes it
  * glide: a 90 Hz screen gets one tick on some frames and two on others, and
  * without this the gates visibly stutter between the two.
+ *
+ * `pad` is how much screen is left above and below the playfield. The world is
+ * painted into it so the picture reaches the edges; nothing there can be hit.
  */
-export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead = 0, dt = 0): void {
+export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead = 0, dt = 0, pad = 0): void {
   const L = lookOf(s);
   const px = dsize();
   const calm = reducedFlashing();
@@ -150,7 +156,7 @@ export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead =
 
   // sky and the three parallax bands
   g.fillStyle = L.sky;
-  g.fillRect(0, 0, VW + 2, VH + 2);   // past the edge: a part-covered last row keeps old pixels
+  g.fillRect(0, -pad, VW + 2, VH + pad * 2 + 2);   // past the edge: a part-covered last row keeps old pixels
 
   const [sx, sy] = shakeOffset(dt);
   g.save();
@@ -158,17 +164,17 @@ export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead =
 
   drawLandmarks(g, s, L, px, shift);
 
-  const horizon = VH * 0.70;
+  const floor = VH + pad + 40;
   g.fillStyle = L.far;
   // Wider than the view on every side, so a shake never shows the edge.
-  g.fillRect(-40, horizon, VW + 80, VH - horizon + 40);
+  g.fillRect(-40, VH * HORIZON, VW + 80, floor - VH * HORIZON);
   g.fillStyle = L.mid;
-  g.fillRect(-40, VH * 0.80, VW + 80, VH * 0.20 + 40);
+  g.fillRect(-40, VH * SHORE, VW + 80, floor - VH * SHORE);
   g.fillStyle = L.gnd;
-  g.fillRect(-40, VH * GROUND, VW + 80, VH * (1 - GROUND) + 40);
+  g.fillRect(-40, VH * GROUND, VW + 80, floor - VH * GROUND);
 
   drawParticles(g, s, L);
-  drawGates(g, s, L, px, shift);
+  drawGates(g, s, L, px, shift, pad);
   drawHazards(g, s, L, shift);
   drawDove(g, s, skinId, px, calm, s.phase === 'ready' || s.countdown > 0 ? 0 : s.vy * lead);
   drawFx(g, dt);
@@ -178,7 +184,7 @@ export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead =
   // player, or their phone, has asked for less flashing.
   if (s.flash > 0 && !calm) {
     g.fillStyle = `rgba(255,255,255,${(s.flash * FLASH_ALPHA_MAX).toFixed(3)})`;
-    g.fillRect(0, 0, VW, VH);
+    g.fillRect(0, -pad, VW, VH + pad * 2);
   }
 }
 
@@ -193,11 +199,11 @@ function drawLandmarks(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number,
     const map = LANDMARKS[kind];
     if (!map) continue;
     const sprite = raster(`lm-${kind}`, map, { W: L.far }, px * 2);
-    g.drawImage(sprite, snap(p.x - shift * 0.17), Math.round(VH * 0.70 - sprite.height));
+    g.drawImage(sprite, snap(p.x - shift * 0.17), Math.round(VH * HORIZON - sprite.height));
   }
 }
 
-function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shift: number): void {
+function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shift: number, pad: number): void {
   const w = gateW();
   const kind = L.kind as keyof typeof GATE_PATTERN;
   const pattern = GATE_PATTERN[kind];
@@ -211,7 +217,7 @@ function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shi
     const top = snap(gate.top);
     const bottomY = snap(gate.top + gate.gap);
 
-    for (const [y, h] of [[0, top], [bottomY, VH - bottomY]] as const) {
+    for (const [y, h] of [[-pad, top + pad], [bottomY, VH + pad - bottomY]] as const) {
       if (h <= 0) continue;
       g.fillStyle = L.ob;
       g.fillRect(x, y, w, h);
@@ -223,10 +229,17 @@ function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shi
         for (let ty = y; ty < y + h; ty += tile.height) g.drawImage(tile, x, ty);
         g.restore();
       }
+      // The dark edge sits inside the shape: the opening is exactly what it was.
+      const edge = px / 2;
+      g.fillStyle = L.obd;
+      g.fillRect(x, y, edge, h);
+      g.fillRect(x + w - edge, y, edge, h);
       // Lip: the eye reads the opening, so the opening gets the contrast.
-      g.fillStyle = L.obt;
       const lip = Math.max(6, px * 2);
-      g.fillRect(x - px, y === 0 ? top - lip : bottomY, w + px * 2, lip);
+      const ly = y < bottomY ? top - lip : bottomY;
+      g.fillRect(x - px, ly, w + px * 2, lip);
+      g.fillStyle = L.obt;
+      g.fillRect(x - px + edge, ly + edge, w + px * 2 - edge * 2, lip - edge * 2);
     }
   }
 }
@@ -242,13 +255,13 @@ function drawHazards(g: CanvasRenderingContext2D, s: Sim, L: Look, shift: number
       const map = GROUND_HZ[kind];
       if (!map) continue;
       const size = Math.max(1, Math.round(z.h / map.length));
-      const sprite = raster(`gh-${kind}`, map, { W: L.hzg, K: L.obd, L: L.obt }, size);
-      g.drawImage(sprite, snap(mid - sprite.width / 2), Math.round(VH * GROUND - sprite.height));
+      const sprite = raster(`gh-${kind}`, map, { W: L.hzg, K: L.obd, L: L.obt }, size, 1);
+      g.drawImage(sprite, snap(mid - sprite.width / 2), Math.round(VH * GROUND - sprite.height + size));
     } else {
       const map = AIR_HZ[kind];
       if (!map) continue;
       const size = Math.max(1, Math.round(z.h / map.length));
-      const sprite = raster(`ah-${kind}`, map, { W: L.hza, K: L.obd, O: L.obt }, size);
+      const sprite = raster(`ah-${kind}`, map, { W: L.hza, K: L.obd, O: L.obt }, size, 1);
       g.drawImage(sprite, snap(mid - sprite.width / 2), snap(z.y - sprite.height / 2));
     }
   }

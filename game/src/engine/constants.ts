@@ -109,10 +109,18 @@ export const RAMP = [
  * dove shape six ways, rather than every scene needing its own hand-drawn
  * obstacle set.
  */
+/** Where the far and middle ground begin, as fractions of the playfield. */
+export const HORIZON = 0.70 as const;
+export const SHORE = 0.80 as const;
+
+/** Traced round every hazard, as the dove already is: white birds on Frost's
+ *  sky measured 1.3:1 without it. */
+export const RIM = '#0B1118' as const;
+
 export const CHAPTERS = [
 	{"from": 0,   "name": "The Storm", "kind": "mast",
 	 "sky": "#4E6A7A", "far": "#3A5364", "mid": "#31485A", "gnd": "#263644",
-	 "ob": "#93A7B3", "obd": "#5D6F7C", "obt": "#B4C4CD", "hzg": "#7E93A0", "hza": "#EDF3F7"},
+	 "ob": "#93A7B3", "obd": "#5D6F7C", "obt": "#B4C4CD", "hzg": "#9FB3BF", "hza": "#EDF3F7"},
 	{"from": 5,   "name": "The Deep",  "kind": "kelp",
 	 "sky": "#0F4152", "far": "#0B3243", "mid": "#092A38", "gnd": "#061F2A",
 	 "ob": "#2A8A76", "obd": "#155A4C", "obt": "#3FB39A", "hzg": "#C9647A", "hza": "#B8E8F0"},
@@ -121,25 +129,25 @@ export const CHAPTERS = [
 	 "ob": "#9A5140", "obd": "#633026", "obt": "#C0705B", "hzg": "#E8DCC8", "hza": "#D8C8B0"},
 	{"from": 30,  "name": "Nineveh",   "kind": "tower",
 	 "sky": "#F2A65A", "far": "#E88C3F", "mid": "#D97B31", "gnd": "#A85E1C",
-	 "ob": "#D9A441", "obd": "#9C7020", "obt": "#F0CB72", "hzg": "#2F6B33", "hza": "#E8503C"},
+	 "ob": "#D9A441", "obd": "#4A2F08", "obt": "#FFF9E8", "hzg": "#DDF5A8", "hza": "#FFF1D6"},
 	{"from": 45,  "name": "Dusk",      "kind": "mast",
 	 "sky": "#6B5A8C", "far": "#4F4368", "mid": "#3E344F", "gnd": "#2A2337",
-	 "ob": "#C9A6D9", "obd": "#8A6B9E", "obt": "#E6CCF0", "hzg": "#A984BE", "hza": "#FFE9D6"},
+	 "ob": "#C9A6D9", "obd": "#8A6B9E", "obt": "#E6CCF0", "hzg": "#BC9ACF", "hza": "#FFE9D6"},
 	{"from": 65,  "name": "Frost",     "kind": "kelp",
 	 "sky": "#C9E4EE", "far": "#A3CBDC", "mid": "#7FADC4", "gnd": "#52829E",
-	 "ob": "#2F5B77", "obd": "#1D3C50", "obt": "#6FA8C4", "hzg": "#8AC4DE", "hza": "#FFFFFF"},
+	 "ob": "#2F5B77", "obd": "#1D3C50", "obt": "#6FA8C4", "hzg": "#CDEBF7", "hza": "#FFFFFF"},
 	{"from": 85,  "name": "Wildfire",  "kind": "rib",
 	 "sky": "#7A2E1E", "far": "#5C2116", "mid": "#491A11", "gnd": "#33110A",
 	 "ob": "#E0602E", "obd": "#9C3D18", "obt": "#F5924E", "hzg": "#FFD27A", "hza": "#FFF1C2"},
 	{"from": 105, "name": "Aurora",    "kind": "tower",
 	 "sky": "#1A2E3D", "far": "#142330", "mid": "#101C26", "gnd": "#0A1218",
-	 "ob": "#3FBF8F", "obd": "#227A57", "obt": "#7DE8BE", "hzg": "#6B4FA8", "hza": "#C9A0FF"},
+	 "ob": "#3FBF8F", "obd": "#227A57", "obt": "#7DE8BE", "hzg": "#8E74D4", "hza": "#C9A0FF"},
 	{"from": 125, "name": "Monsoon",   "kind": "mast",
 	 "sky": "#3A4650", "far": "#2C363E", "mid": "#232B32", "gnd": "#171D22",
-	 "ob": "#7C93A0", "obd": "#4E606C", "obt": "#A9BDC7", "hzg": "#5E7482", "hza": "#E8F0F4"},
+	 "ob": "#7C93A0", "obd": "#4E606C", "obt": "#A9BDC7", "hzg": "#8099A8", "hza": "#E8F0F4"},
 	{"from": 145, "name": "Eclipse",   "kind": "kelp",
 	 "sky": "#0E0E14", "far": "#0A0A10", "mid": "#07070B", "gnd": "#030305",
-	 "ob": "#4A4A5E", "obd": "#2C2C3A", "obt": "#7A7A96", "hzg": "#57576E", "hza": "#F5D76E"},
+	 "ob": "#4A4A5E", "obd": "#2C2C3A", "obt": "#7A7A96", "hzg": "#7C7C96", "hza": "#F5D76E"},
 ] as const;
 
 /** After the last scene, advance one scene every this many points, looping

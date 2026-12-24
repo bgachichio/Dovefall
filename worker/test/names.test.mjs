@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import worker from '../src/index.js';
 import { makeEnv, makeDb, call } from './harness.mjs';
 import { suggestNames, randomName, WORD_COUNTS } from '../src/names.js';
+import { cleanName } from '../src/auth.js';
 
 const DEVICE = '11111111-1111-1111-1111-111111111111';
 
@@ -71,4 +72,11 @@ test('suggestions keep flowing when the plain combinations are exhausted', async
     assert.match(name, /\d{2}$/, `expected a suffixed fallback, got: ${name}`);
     assert.ok(name.length <= 24, `fallback exceeds the field: ${name}`);
   }
+});
+
+test('a name that draws nothing, or climbs off its line, is not a name', () => {
+  for (const blank of ['\uFE0F', '\u034F', '\u180B', '\u0301\u0301', '\u200B\u3164']) assert.equal(cleanName(blank), 'Dove');
+  assert.equal(cleanName('Z' + '\u0301'.repeat(20)), 'Z' + '\u0301'.repeat(4));
+  assert.equal(cleanName('အမြွှာ'), 'အမြွှာ');
+  assert.equal(cleanName('Zoë Wanjikũ'), 'Zoë Wanjikũ');
 });

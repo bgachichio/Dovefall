@@ -299,13 +299,18 @@ export const respawns = (): Promise<RespawnInfo> =>
     };
   });
 
-export const spendRespawn = () =>
-  call<{ ok: boolean; balance: number }>('/v1/respawns/spend', { method: 'POST' })
+/** The heart leaves this phone first, so with no signal it still flies once, not
+ *  forever. The server's count wins on the next visit; a charge is never queued,
+ *  because one whose reply was lost would take a paid heart twice. */
+export const spendRespawn = () => {
+  save({ respawns: Math.max(0, load().respawns - 1) });
+  return call<{ ok: boolean; balance: number }>('/v1/respawns/spend', { method: 'POST' })
     .then((r) => {
       const respawns = Number(r.balance) || 0;
       save({ respawns });
       return { respawns };
     });
+};
 
 export const issueRecovery = () => call<{ code: string }>('/v1/recovery/issue', { method: 'POST' });
 

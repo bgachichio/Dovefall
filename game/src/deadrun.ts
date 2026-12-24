@@ -11,7 +11,8 @@ import type { Sim, Mode } from './engine/sim.ts';
 
 const KEY = 'dovefall.deadrun.v1';
 // Long enough to survive a slow checkout; short enough that a payment
-// abandoned hours ago does not resurrect a run nobody is coming back to.
+// abandoned hours ago does not resurrect a run nobody is coming back to. Only a
+// dead run expires: a paused one holds a score that is not banked yet.
 const TTL_MS = 60 * 60_000;
 
 // One run, one tab. A copy opened elsewhere takes the run over; otherwise every
@@ -56,7 +57,7 @@ export function takeRun(): Sim | null {
   if (!raw) return null;
   try {
     const { at, sim } = JSON.parse(raw);
-    if (typeof at !== 'number' || Date.now() - at > TTL_MS) return null;
+    if (typeof at !== 'number' || (sim.phase === 'dead' && Date.now() - at > TTL_MS)) return null;
     const rng = Object.assign(new Rng(sim.seed), sim.rng);
     return {
       ...sim,

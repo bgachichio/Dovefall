@@ -312,6 +312,11 @@ export async function recordPayment(db, { reference, playerId, amount, currency,
   return (results.at(-1).meta?.changes || 0) > 0;
 }
 
+export async function paymentStatus(db, reference) {
+  const row = await db.prepare('SELECT status FROM payments WHERE reference = ?1').bind(reference).first();
+  return row?.status;
+}
+
 // ---------------------------------------------------------------- devices
 
 export const MAX_DEVICES = 2;
@@ -393,15 +398,21 @@ export async function detachDevice(db, playerId, deviceId) {
   return (res.meta?.changes || 0) > 0;
 }
 
-export async function bumpEpoch(db, playerId) {
+export async function bumpEpoch(db, playerId, voidCode = false) {
   await db
-    .prepare('UPDATE players SET session_epoch = session_epoch + 1 WHERE id = ?1')
+    .prepare(
+      `UPDATE players SET session_epoch = session_epoch + 1
+         ${voidCode ? ', recovery_hash = NULL, recovery_issued_at = NULL' : ''}
+        WHERE id = ?1`,
+    )
     .bind(playerId)
     .run();
 }
 
+/** To ten minutes is enough to tell which phone was used longest ago. */
 export async function touchDevice(db, deviceId, now) {
-  await db.prepare('UPDATE devices SET last_seen = ?2 WHERE device_id = ?1').bind(deviceId, now).run();
+  await db.prepare('UPDATE devices SET last_seen = ?2 WHERE device_id = ?1 AND last_seen < ?2 - 600')
+    .bind(deviceId, now).run();
 }
 
 // ---------------------------------------------------------------- streaks

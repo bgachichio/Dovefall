@@ -411,6 +411,22 @@ Paystack retries on any non-200, which is why the handler answers 200 to
 anything validly signed, even when it cannot match a player — a retry loop
 would not find one either.
 
+**Crediting a payment by hand.** Resending a `no_player` payment changes nothing:
+the reference is already recorded. When a player emails their pay code and
+Paystack reference, check the payment is there as `no_player` and the amount is
+right, then run this once. It credits only while the payment is still
+uncredited, so running it twice is safe.
+
+```bash
+REF=the_reference CODE=THEIRCODE
+npx wrangler d1 execute dovefall --remote --command "
+UPDATE players SET respawns = respawns + 3 WHERE pay_code = '$CODE'
+  AND EXISTS (SELECT 1 FROM payments WHERE reference = '$REF' AND status = 'no_player');
+UPDATE payments SET status = 'credited', player_id = (SELECT id FROM players WHERE pay_code = '$CODE')
+  WHERE reference = '$REF' AND status = 'no_player'
+  AND EXISTS (SELECT 1 FROM players WHERE pay_code = '$CODE');"
+```
+
 ---
 
 ## 7 · Verify — the gameplay pass
@@ -487,7 +503,7 @@ point in the port and is cheap to re-break.
 | # | Do | Expect |
 |---|---|---|
 | 1 | Set a personal best | `curl -s $API/v1/board/normal` shows it within a second |
-| 2 | Settings ▸ Account ▸ Get a recovery code | A 14-character code, shown once |
+| 2 | Settings ▸ Account ▸ Get a recovery code | A 15-character code, shown once |
 | 3 | Private window ▸ Restore my account with that code | Your name and tag come back |
 | 4 | Play on a third device | The oldest of the two is signed out |
 | 5 | Play on two consecutive days | The streak reads 2 on the title screen |
@@ -497,7 +513,7 @@ point in the port and is cheap to re-break.
 | # | Do | Expect |
 |---|---|---|
 | 1 | Respawns ▸ Copy code | A short code in Crockford base32 |
-| 2 | Pay with Paystack, over KES 50, with the code in the note | Paystack confirms |
+| 2 | Pay with Paystack, over KES 50, with the code in the page's player code field | Paystack confirms |
 | 3 | Tap "I have paid" | ♥ goes up by 3 |
 | 4 | Die, tap ♥ | The run continues, and the death panel marks it **unranked** |
 | 5 | Finish that run with a high score | It is **not** on the leaderboard. Money never buys rank |
@@ -539,8 +555,7 @@ The error names the origin it wanted. Put that exact string into
 
 **Scores are refused with `too_fast` or `bad_score`.**
 The server checks that a score is arithmetically possible for its duration.
-`curl -s $API/v1/health` shows the bounds. If a legitimate run is being
-refused, the tolerance in `worker/src/bounds.js` is the dial — and the fact
+If a legitimate run is being refused, the tolerance in `worker/src/bounds.js` is the dial — and the fact
 that it fired is the system working.
 
 **The leaderboard is empty but scores are being accepted.**
@@ -618,8 +633,8 @@ this database is days old — so treat both as **untested until the first real
 run**, and log that run's date here once it happens.
 
 **Time Travel — the platform's own safety net, no setup required.** Every D1
-database keeps a 30-day rolling history of every write. It is not a backup you
-manage; it exists whether or not this section did.
+database keeps a rolling history of every write: **7 days** on the free plan, 30
+on the paid one. It is not a backup you manage; it exists whether or not this section did.
 
 ```bash
 # What the database looked like at a timestamp or a specific point
@@ -627,7 +642,8 @@ npx wrangler d1 time-travel info dovefall --remote
 
 # Roll the WHOLE database back to just before a bad migration or a bad query.
 # This is a full restore, not a per-row undo — everything written after the
-# bookmark is gone.
+# bookmark is gone, payments included. Afterwards, resend each charge.success
+# newer than the bookmark from Paystack's webhook log; each is credited once.
 npx wrangler d1 time-travel restore dovefall --remote --timestamp=<ISO-8601>
 ```
 

@@ -86,11 +86,13 @@ export function extractPayCode(data) {
       }
     }
   }
-  for (const c of candidates) {
-    const code = normalisePayCode(c);
-    if (code) return { code, raw: c };
-  }
-  return { code: null, raw: candidates[0] ?? null };
+  // "my code is K7M2QX9F": people write sentences in boxes. An ordinary word can
+  // look like a code too, so every likely one is offered and the caller sees
+  // which belongs to a player.
+  const words = candidates.flatMap((c) => c.split(/[^0-9A-Za-z]+/));
+  const codes = [...new Set([...candidates, ...words].map(normalisePayCode).filter(Boolean))].slice(0, 8);
+  const raw = candidates.find(normalisePayCode) ?? candidates[0] ?? null;
+  return { code: codes[0] ?? null, codes, raw };
 }
 
 /**
@@ -101,12 +103,12 @@ export function judgeCharge(data, minSubunits = DEFAULT_MIN_SUBUNITS) {
   const reference = typeof data?.reference === 'string' ? data.reference : null;
   const amount = Number(data?.amount);
   const currency = typeof data?.currency === 'string' ? data.currency.toUpperCase() : '';
-  const { code, raw } = extractPayCode(data);
+  const { code, codes, raw } = extractPayCode(data);
 
   let status = 'credited';
   if (currency !== CURRENCY) status = 'wrong_currency';
   else if (!Number.isFinite(amount) || amount < minSubunits) status = 'below_min';
   else if (!code) status = 'no_player';
 
-  return { status, code, raw, amount: Number.isFinite(amount) ? amount : null, currency, reference };
+  return { status, code, codes, raw, amount: Number.isFinite(amount) ? amount : null, currency, reference };
 }

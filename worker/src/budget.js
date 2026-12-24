@@ -17,7 +17,7 @@
 export const LIMITS = {
   d1_rows_written: 100_000,   // per day
   d1_rows_read: 5_000_000,    // per day
-  d1_storage_bytes: 5 * 1024 * 1024 * 1024,
+  d1_storage_bytes: 500 * 1024 * 1024,   // per database; it never resets
   worker_requests: 100_000,   // per day
 };
 

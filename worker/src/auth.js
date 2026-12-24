@@ -175,8 +175,10 @@ export async function verifyGoogleIdToken(idToken, env) {
 export function cleanName(raw, fallback = 'Dove') {
   if (typeof raw !== 'string') return fallback;
   // \p{C} is control and formatting. The rest are letters and symbols that draw
-  // nothing, which would put an empty row on the board.
-  const s = raw.replace(/[\p{C}\u115F\u1160\u2800\u3164\uFFA0]/gu, '').trim();
+  // nothing, which would put an empty row on the board. Accents stacked past
+  // four deep spill over the rows above and below.
+  const s = raw.replace(/[\p{C}\p{Default_Ignorable_Code_Point}\u2800]/gu, '')
+    .replace(/^\p{M}+|(\p{M}{4})\p{M}+/gu, '$1').trim();
   return [...s].slice(0, 24).join('').trim() || fallback;
 }
 

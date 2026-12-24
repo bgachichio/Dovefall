@@ -702,7 +702,7 @@ describe('Dovefall in a browser', {
         const fill = CanvasRenderingContext2D.prototype.fillRect;
         let seen = null;
         CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
-          if (this.canvas.isConnected && seen === null && w > 100 && w < 400 && y === 0) seen = x;
+          if (this.canvas.isConnected && seen === null && w > 100 && w < 400 && y <= 0) seen = x;
           return fill.call(this, x, y, w, h);
         };
         const s = window.__dovefall.sim();
@@ -919,6 +919,118 @@ describe('Dovefall in a browser', {
     await ctx.close();
   });
 
+  test('journey: a slow phone and a wide window both see the world to the edges', async () => {
+    for (const viewport of [{ width: 360, height: 800 }, { width: 1100, height: 700 }]) {
+      const g = await real({}, { viewport });
+      await g.open();
+      await g.page.click('button:has-text("Fly")');
+      await g.page.waitForSelector('text=TAP TO FLAP');
+      const seen = await g.page.evaluate(() => {
+        const c = document.querySelector('canvas');
+        const box = c.getBoundingClientRect();
+        const at = (y) => `rgb(${[...c.getContext('2d').getImageData(1, y, 1, 1).data].slice(0, 3).join(', ')})`;
+        const stage = c.parentElement.getBoundingClientRect();
+        return {
+          top: box.top, bottom: box.bottom - innerHeight, playfield: stage.width / stage.height,
+          first: at(1), last: at(c.height - 2), sides: getComputedStyle(c.parentElement.parentElement).backgroundImage,
+        };
+      });
+      assert.ok(seen.top <= 0 && seen.bottom >= 0, `the picture stops short: ${JSON.stringify(seen)}`);
+      assert.ok(Math.abs(seen.playfield - 9 / 16) < 0.005, 'the playfield itself is unchanged');
+      assert.notEqual(seen.first, seen.last, 'ground, not sky, at the foot of the screen');
+      assert.ok(seen.sides.includes(seen.first) && seen.sides.includes(seen.last), 'the sides match the picture');
+      await g.ctx.close();
+    }
+  });
+
+  test('journey: losing patience with the lesson does not cost a paid round later', async () => {
+    const g = await real({ tutorialDone: false, tag: '' });
+    await g.open();
+    await g.page.click('button:has-text("Kifaru"), button:has-text("That\'s me"), button >> nth=0');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    await g.flying();
+    await g.page.keyboard.press('Escape');
+    await g.page.click('button:has-text("Leave the sky")');
+    assert.equal((await g.saved()).tutorialDone, true, 'the lesson was left, not failed');
+    await g.crash();
+    await g.page.evaluate(() => { window.__dovefall.sim().score = 42; });
+    await g.page.click('button:has-text("Keep this round going")');
+    // An older version left some players here with the lesson still open.
+    await g.page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      localStorage.setItem('dovefall.v1', JSON.stringify({ ...s, tutorialDone: false }));
+    });
+    g.sql('UPDATE players SET respawns = 3');
+    await g.open('&paid=1');
+    await g.flying();
+    assert.equal(await g.page.evaluate(() => window.__dovefall.sim().score), 42);
+    await g.ctx.close();
+  });
+
+  test('journey: a page of settings tells a screen reader what is chosen', async () => {
+    const g = await real({});
+    await g.open();
+    await g.page.click('button:has-text("Settings")');
+    const groups = await g.page.locator('[role=group]').count();
+    assert.ok(groups >= 7);
+    assert.equal(await g.page.locator('[role=group] [aria-pressed=true]').count(), groups, 'one choice in each');
+    assert.equal(await g.page.getByRole('group', { name: 'Theme' }).getByRole('button', { name: 'Auto', pressed: true }).count(), 1);
+    await g.ctx.close();
+  });
+
+  test('journey: two ways to leave a flight early, and both keep the score', async () => {
+    const g = await real({});
+    await g.open();
+    const pauseAt = async (n) => {
+      await g.page.waitForSelector('text=TAP TO FLAP');
+      await g.page.locator('canvas').dispatchEvent('pointerdown');
+      const score = await autopilot(g.page, n);
+      await g.page.keyboard.press('Escape');
+      await g.page.waitForSelector('text=Leave the sky');
+      return score;
+    };
+    await g.page.click('button:has-text("Fly")');
+    const first = await pauseAt(2);
+    const sent = g.page.waitForResponse('**/v1/runs');
+    await g.page.click('button:has-text("Leave the sky")');
+    await sent;
+    assert.equal(g.sql('SELECT score FROM bests')[0].score, first);
+    assert.equal((await g.saved()).bests.normal, first);
+
+    // Paused, then forgotten until the next day.
+    await g.page.click('button:has-text("Fly")');
+    const second = await pauseAt(3);
+    await g.page.evaluate(() => {
+      const r = JSON.parse(localStorage.getItem('dovefall.deadrun.v1'));
+      localStorage.setItem('dovefall.deadrun.v1', JSON.stringify({ ...r, at: r.at - 26 * 3600_000 }));
+    });
+    await g.open();
+    await g.page.click('button:has-text("Leave the sky")');
+    assert.equal((await g.saved()).bests.normal, Math.max(first, second));
+    assert.equal(g.net.runs.length, 2, 'each flight went up once');
+    await g.ctx.close();
+  });
+
+  test('journey: nothing but one flight comes from one heart with no signal', async () => {
+    const g = await real({});
+    await g.open();
+    g.sql('UPDATE players SET respawns = 1');
+    await g.open();
+    await g.crash();
+    g.net.down = true;
+    await g.page.click('button:has-text("Keep flying")');
+    await g.flying();
+    await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
+    await g.open();
+    await g.crash();
+    assert.equal(await g.page.locator('button:has-text("Keep flying")').count(), 0, 'the heart is gone');
+    g.net.down = false;
+    await g.open();
+    await g.page.waitForFunction(() => JSON.parse(localStorage.getItem('dovefall.v1')).respawns === 1);
+    await g.ctx.close();
+  });
+
   test('journey: two tabs do not erase each other', async () => {
     const g = await real({});
     await g.open();
@@ -979,6 +1091,7 @@ describe('Dovefall in a browser', {
     const mail = new Promise((done) => cdp.on('Page.frameRequestedNavigation', (e) => done(e.url)));
     await g.page.locator('button:has-text("Paid but no hearts")').scrollIntoViewIfNeeded();
     await shot(g.page, 'respawns-help');
+    assert.equal(await g.page.locator('text=Confirming with Paystack').count(), 0, 'nobody has paid yet');
     await g.page.click('button:has-text("Paid but no hearts")');
     const url = decodeURIComponent(await mail);
     assert.match(url, /^mailto:brian@gachichio\.org\?/);

@@ -200,19 +200,21 @@ const FLAP_ROOM = 120;
 const flyRoom = (s: Sim) => doveH() * s.m.hit + FLAP_ROOM;
 
 /**
- * Whether a hazard leaves a way past, above it or below it, through whichever
- * openings the dove will be inside when the two meet. Air hazards outrun the
- * world, so that is not the gate they were spawned beside.
+ * Whether a hazard leaves a way past, above it or below it, through every
+ * opening the dove will be inside from the moment the two touch until they
+ * part. Air hazards outrun the world, so that is not the gate they were spawned
+ * beside, and gates come and go while one passes.
  */
 function leavesRoom(s: Sim, z: Hazard): boolean {
   const doveX = VW * 0.26;
   const reach = (doveW() * s.m.hit) / 2;
-  const travelled = (z.x - doveX) / (1 + z.vx);
+  const pace = 1 + z.vx;
+  const meet = (z.x - doveX - reach) / pace;
+  const part = (z.x + z.w - doveX + reach) / pace;
   let hi = 0;
   let lo = VH * GROUND;
   for (const g of s.gates) {
-    const x = g.x - travelled;
-    if (x > doveX + reach + z.w || x + gateW() < doveX - reach) continue;
+    if (g.x - part > doveX + reach || g.x - meet + gateW() < doveX - reach) continue;
     hi = Math.max(hi, g.base);
     lo = Math.min(lo, g.base + g.gap);
   }
@@ -331,6 +333,10 @@ export function queueFlap(s: Sim): boolean {
   if (s.countdown > 0) return false;
   if (s.phase === 'ready') {
     s.phase = 'play';
+    // Drift runs on this clock. However long a player waits to start, they get
+    // the same course, and a replay needs nothing but the seed and the flaps.
+    s.t = 0;
+    s.y = VH * 0.42;
   }
   if (s.phase !== 'play') return false;
   s.flapQueued = true;

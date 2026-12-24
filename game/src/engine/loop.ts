@@ -3,8 +3,8 @@
 // on a state update.
 
 import { draw, lookOf } from './render.ts';
-import { FIXED } from './constants.ts';
-import { VW, VH, step, queueFlap, type Sim } from './sim.ts';
+import { FIXED, HORIZON, SHORE } from './constants.ts';
+import { VW, VH, GROUND, step, queueFlap, type Sim } from './sim.ts';
 
 /** Above 3x the extra pixels cost battery and buy nothing: the design canvas is
  *  1080 wide, and 3x on a 360 CSS px phone is already 1080. */
@@ -51,7 +51,9 @@ export function startLoop(o: LoopOptions): LoopHandle {
   let cssH = 1;
   let scale = 1;
   let dpr = 1;
-  let lastSky = '';
+  /** Screen left over above and below the playfield, in CSS pixels. */
+  let pad = 0;
+  let painted = '';
   /** Sizing a canvas wipes it, so even a paused world is owed one more picture. */
   let blank = true;
 
@@ -63,19 +65,21 @@ export function startLoop(o: LoopOptions): LoopHandle {
     dpr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
     scale = Math.min(availW / VW, availH / VH);
 
-    // The canvas is exactly the fitted playfield, not the whole window. On a
-    // phone that is the full width; on a laptop it is a centred portrait
-    // column, and the surround is painted by the frame in the chapter's sky.
-    // Sizing it this way is also what keeps the HUD attached to the game.
+    // The stage is exactly the fitted playfield, which keeps the HUD attached
+    // to the game. The canvas is as wide, and runs on to the top and bottom of
+    // the screen; on a laptop the frame paints the sides.
     cssW = Math.round(VW * scale);
     cssH = Math.round(VH * scale);
     o.stage.style.width = `${cssW}px`;
     o.stage.style.height = `${cssH}px`;
+    pad = Math.max(0, Math.ceil((availH - cssH) / 2));
     canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
+    canvas.style.height = `${cssH + pad * 2}px`;
+    canvas.style.marginBlock = `${-pad}px`;
+    painted = '';
 
     const bw = Math.max(1, Math.round(cssW * dpr));
-    const bh = Math.max(1, Math.round(cssH * dpr));
+    const bh = Math.max(1, Math.round((cssH + pad * 2) * dpr));
     if (canvas.width !== bw || canvas.height !== bh) {
       canvas.width = bw;
       canvas.height = bh;
@@ -106,17 +110,20 @@ export function startLoop(o: LoopOptions): LoopHandle {
       steps++;
     }
 
-    // The surround takes the sky colour of the chapter in force, so the bars
-    // read as part of the world rather than as a frame around it — and they
+    // The sides carry the same sky and ground bands, at the same heights, and
     // follow the palette through the chapter cross-fades.
     const look = lookOf(sim);
-    if (look.sky !== lastSky) {
-      lastSky = look.sky;
-      o.frame.style.backgroundColor = look.sky;
+    const id = `${look.sky}${look.far}${look.mid}${look.gnd}`;
+    if (id !== painted) {
+      painted = id;
+      const top = (o.frame.clientHeight - cssH) / 2;
+      const at = (f: number) => `${top + cssH * f}px`;
+      const [a, b, c] = [at(HORIZON), at(SHORE), at(GROUND)];
+      o.frame.style.background = `linear-gradient(${look.sky} ${a}, ${look.far} ${a} ${b}, ${look.mid} ${b} ${c}, ${look.gnd} ${c})`;
     }
 
-    g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-    draw(g, sim, o.getSkin(), acc, dt);
+    g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, Math.round(pad * dpr));
+    draw(g, sim, o.getSkin(), acc, dt, pad / scale);
     blank = false;
 
     o.onFrame?.(sim);

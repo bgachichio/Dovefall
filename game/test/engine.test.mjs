@@ -12,9 +12,10 @@ import {
   VW, VH, doveW, doveH, curGap, gateW, bandFor, rampFor, chapterIndex,
 } from '../src/engine/sim.ts';
 import { MAX_STEPS_PER_FRAME } from '../src/engine/loop.ts';
+import { lookOf } from '../src/engine/render.ts';
 import { gatePitch } from '../src/audio.ts';
 import {
-  FIXED, TERMINAL_MULT, MODES, CROSSFADE_S, RESTART_MS, SW_COUNTDOWN_S,
+  FIXED, TERMINAL_MULT, MODES, CROSSFADE_S, RESTART_MS, SW_COUNTDOWN_S, CHAPTERS, RIM, DAY_LENGTH_PX,
 } from '../src/engine/constants.ts';
 
 // ------------------------------------------------------------------ the anchor
@@ -367,4 +368,72 @@ test('threading a gate closely pays a second feather, and never a point', () => 
   };
   assert.deepEqual(pass(20), { score: 1, feathers: 2, close: true });
   assert.deepEqual(pass(200), { score: 1, feathers: 1, close: false });
+});
+
+test('what can kill you stands out in every scene, at every hour', () => {
+  const lum = (c) => {
+    const rgb = c[0] === '#' ? [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) : c.match(/\d+/g).map(Number);
+    const [r, g, b] = rgb.map((v) => v / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const ratio = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  const faint = [];
+  for (let i = 0; i < CHAPTERS.length; i++) {
+    for (let hour = 0; hour < 16; hour++) {
+      const L = lookOf({ palFrom: i, palTo: i, palT: 1, dist: (hour / 16) * DAY_LENGTH_PX });
+      for (const [what, inks, grounds] of [
+        ['air hazard', [L.hza, RIM], [L.sky, L.far]],
+        ['ground hazard', [L.hzg, RIM], [L.far, L.mid]],
+        ['gate', [L.ob, L.obd, L.obt], [L.sky]],
+      ]) for (const bg of grounds) {
+        const best = Math.max(...inks.map((c) => ratio(c, bg)));
+        if (best < 3) faint.push(`${CHAPTERS[i].name} ${what} ${best.toFixed(2)} at hour ${hour}`);
+      }
+    }
+  }
+  assert.deepEqual(faint, []);
+});
+
+test('waiting to start changes nothing about the course', () => {
+  const fly = (waitTicks) => {
+    const s = createSim({ mode: 'normal', seed: 20261224, atmos: 0 });
+    for (let i = 0; i < waitTicks; i++) step(s, 0);
+    queueFlap(s);
+    const seen = [s.y];
+    while (s.score < 60) {
+      s.invuln = 99; s.y = 700; s.vy = 0;
+      step(s, 0);
+      if (s.tick % 240 === 0) seen.push(s.gates.map((g) => g.top), s.hz.map((z) => z.y));
+    }
+    return seen;
+  };
+  assert.deepEqual(fly(1000), fly(0));
+});
+
+test('every hazard leaves a way past for as long as it is over the dove', () => {
+  const need = (s) => doveH() * s.m.hit;
+  const shut = [];
+  for (const mode of ['normal', 'hard', 'pro']) {
+    for (let i = 0; i < 60; i++) {
+      const s = createSim({ mode, seed: (i * 2654435761) >>> 0, atmos: 0 });
+      const w = doveW() * s.m.hit;
+      const x = VW * 0.26 - w / 2;
+      queueFlap(s);
+      while (s.score < 100) {
+        s.invuln = 99; s.y = 700; s.vy = 0;
+        step(s, 0);
+        const over = (b, bw) => x < b.x + bw && b.x < x + w;
+        const z = s.hz.find((h) => over(h, h.w));
+        if (!z) continue;
+        let hi = 0;
+        let lo = VH * 0.88;
+        for (const g of s.gates) if (over(g, gateW())) { hi = Math.max(hi, g.top); lo = Math.min(lo, g.top + g.gap); }
+        const top = z.k === 'g' ? VH * 0.88 - z.h : z.y - z.h / 2;
+        const above = Math.min(top, lo) - hi;
+        const below = z.k === 'g' ? 0 : lo - Math.max(z.y + z.h / 2, hi);
+        if (Math.max(above, below) < need(s)) { shut.push(`${mode} ${i} at ${s.score}`); break; }
+      }
+    }
+  }
+  assert.deepEqual(shut, []);
 });

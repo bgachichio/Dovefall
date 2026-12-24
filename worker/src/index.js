@@ -146,7 +146,11 @@ async function route(request, env, ctx) {
 
   if (path === '/v1/health' && method === 'GET') {
     // The budget is one curl away rather than a dashboard hunt.
-    const ops = await opsToday(db, todayKey()).catch(() => null);
+    // A database that cannot be read is not healthy, whatever this Worker thinks.
+    let ops;
+    try { ops = await opsToday(db, todayKey()); } catch {
+      return fail(503, 'database', 'The database is not answering.', ctx);
+    }
     return json(
       { ok: true, version: VERSION, day: todayKey(), modes: MODE_ORDER, budget: budgetReport(ops) },
       ctx,
@@ -176,6 +180,7 @@ async function route(request, env, ctx) {
         now,
       });
     } else {
+      await limit(env, `in:${player.id}`, 3);
       await store.touchDevice(db, deviceId, now);
       await maybeTouch(db, player, now);
     }
@@ -324,7 +329,8 @@ async function route(request, env, ctx) {
     const verdict = judgeCharge(event.data, Number(env.RESPAWN_MIN_SUBUNITS) || DEFAULT_MIN_SUBUNITS);
     if (!verdict.reference) return fail(400, 'no_reference', 'Charge carried no reference.', ctx);
 
-    const player = verdict.code ? await store.findByPayCode(db, verdict.code) : null;
+    let player = null;
+    for (const code of verdict.codes) player ??= await store.findByPayCode(db, code);
     const status = verdict.status === 'credited' && !player ? 'no_player' : verdict.status;
 
     const firstTime = await store.recordPayment(db, {
@@ -337,7 +343,10 @@ async function route(request, env, ctx) {
       now,
       hearts: RESPAWNS_PER_PAYMENT,
     });
-    return json({ received: true, status, duplicate: !firstTime }, ctx);
+    // Paystack's log must show what happened to this payment, not what would
+    // have happened had it been the first delivery.
+    const settled = firstTime ? status : await store.paymentStatus(db, verdict.reference);
+    return json({ received: true, status: settled, duplicate: !firstTime }, ctx);
   }
 
   // ---------------------------------------------------------------- me
@@ -488,7 +497,8 @@ async function route(request, env, ctx) {
     // The epoch is per-account, so bumping it signs out every device — this one
     // included. Hand the caller a token minted at the NEW epoch so the device
     // doing the removing stays signed in and only the others are kicked.
-    await store.bumpEpoch(db, player.id);
+    // Any recovery code goes too: whoever held that phone could have issued one.
+    await store.bumpEpoch(db, player.id, true);
     const fresh = await store.getPlayer(db, player.id);
     return json({ removed: true, count: removed, token: await sessionFor(fresh, env) }, ctx);
   }

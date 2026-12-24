@@ -57,7 +57,7 @@ export function play(event: string, pitch = 1): void {
   if (!voice || !load().settings.sfx) return;
   try {
     ctx ??= new AudioContext();
-    if (ctx.state === 'suspended') void ctx.resume();
+    if (ctx.state !== 'running') void ctx.resume();
     const now = ctx.currentTime;
     if ('tone' in voice) {
       const t = voice.tone;
@@ -79,4 +79,4 @@ export function buzz(ms: number): void {
 }
 
 /** The pitch Game.gd uses for the gate tone: a semitone per five points. */
-export const gatePitch = (score: number) => Math.pow(1.0595, Math.floor(score / 5));
+export const gatePitch = (score: number) => Math.pow(1.0595, Math.min(24, Math.floor(score / 5)));

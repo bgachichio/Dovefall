@@ -31,7 +31,7 @@ export function Screen({ title, children, onBack }: {
       {onBack && (
         <div className="px-5 pb-[max(1rem,env(safe-area-inset-bottom))] pt-2">
           <div className="mx-auto w-full max-w-md">
-            <Button primary onClick={onBack}>{t('back')}</Button>
+            <Button onClick={onBack}>{t('back')}</Button>
           </div>
         </div>
       )}
@@ -90,13 +90,14 @@ export function Choice<T extends string | number>({ label, options, value, onCha
   onChange: (v: T) => void;
 }) {
   return (
-    <div className="flex flex-col gap-1.5">
+    <div role="group" aria-label={label} className="flex flex-col gap-1.5">
       <div className="text-[0.95rem]">{label}</div>
       <div className="flex flex-wrap gap-2">
         {options.map((o) => (
           <button
             key={String(o.value)}
             type="button"
+            aria-pressed={o.value === value}
             onClick={() => { play('tap'); onChange(o.value); }}
             style={{ minHeight: 44 }}
             className={[
