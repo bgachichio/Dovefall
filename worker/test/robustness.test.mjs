@@ -8,7 +8,7 @@ import worker from '../src/index.js';
 import { makeEnv, call } from './harness.mjs';
 import { todayKey, dailySeed, seedCode } from '../src/rng.js';
 
-const SECRET = 'sk_test_robustness';
+const SECRET = 'not-a-real-key';
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const dayKey = (offset) => todayKey(new Date(Date.now() + offset * 86400e3));
 

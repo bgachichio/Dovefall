@@ -12,7 +12,7 @@
     "migrate:remote": "wrangler d1 migrations apply dovefall --remote"
   },
   "devDependencies": {
-    "wrangler": "4.167.0"
+    "wrangler": "4.177.0"
   },
   "engines": {
     "node": ">=22.20.0"
