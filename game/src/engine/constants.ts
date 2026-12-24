@@ -1,12 +1,5 @@
-// The tuning. Originally generated from autoload/Config.gd and autoload/Art.gd
-// of the Dovefall Godot project by `npm run port -- <godot-project>`.
-//
-// That project is no longer part of this repository — the port script still
-// works, but it takes a path that nothing here provides, so THIS FILE is now
-// the source of these numbers rather than a copy of them. Edit it directly and
-// deliberately; the old "do not edit by hand" banner was true when there was
-// something to regenerate from, and became a lie the day the engine was
-// dropped.
+// The tuning. This file is the source of these numbers: edit it directly and
+// deliberately.
 //
 // Two things keep the two runtimes honest about it:
 //
@@ -28,8 +21,6 @@ export const FIXED = 1.0 / 120.0;
 export const TERMINAL_MULT = 0.55 as const;
 
 export const RESTART_MS = 320 as const;
-
-export const DDA_WIDEN = 0.04 as const;
 
 /**
  * The glide retune.
@@ -58,7 +49,7 @@ export const DDA_WIDEN = 0.04 as const;
  * same hole in pixels, to the pixel. hit (the collision box, as a fraction of
  * the sprite) and coy (coyote time) are untouched.
  *
- * `kids` is not on the ladder. See MODE_ORDER and RANKED_MODES below.
+ * `kids` is not on the ladder. See MODE_ORDER below.
  */
 export const MODES = {
 	"kids":   {"grav": 1300.0, "flap": 392.0, "gap": 5.300, "spd": 168.0, "gsp": 290.0, "hit": 0.70, "coy": 0.260},
@@ -71,14 +62,8 @@ export const MODES = {
 /** Every mode, in the order the Settings screen lists them. */
 export const MODE_ORDER = ["kids", "easy", "normal", "hard", "pro"] as const;
 
-/**
- * The modes that carry a leaderboard.
- *
- * Kids mode is deliberately outside it. A six-year-old should not be able to
- * put a 400 next to an adult's 55 and be told, correctly, that it does not
- * count — so it is never offered the comparison in the first place.
- */
-export const RANKED_MODES = ["easy", "normal", "hard", "pro"] as const;
+/** One course for everybody, so one difficulty. Mirrors worker/src/config.js. */
+export const DAILY_MODE = "normal" as const;
 
 export const BANDS = [
 	{"from": 0,  "gap_x": 1.167, "spd_x": 1.00, "name": "I"},
@@ -210,25 +195,15 @@ export const SKINS = [
 	{"id": "obsid", "name": "Obsidian", "cost": 600, "W": "#5A6270", "G": "#3A414C", "D": "#0A0C10", "E": "#F0C07A", "O": "#B0642A"},
 ] as const;
 
-export const SW_MIN_SCORE = 8 as const;
-
-export const SW_MIN_SESSION_DEATHS = 2 as const;
-
 export const SW_CLEAR_AHEAD = 2.6 as const;
 
 export const SW_INVULN_S = 1.5 as const;
 
-export const SW_COUNTDOWN_S = 2.2 as const;
-
-export const NAVY = "#1F3864" as const;
-
-export const COPPER = "#B0642A" as const;
+/** Three beats of 0.7 s. It was 2.2 s shown as whole seconds, so the "3" lasted a fifth of one. */
+export const COUNT_BEAT_S = 0.7 as const;
+export const SW_COUNTDOWN_S = 2.1 as const;
 
 export const GOLD = "#F0C07A" as const;
-
-export const INK = "#0D1420" as const;
-
-export const PAPER = "#EEF4FF" as const;
 
 /**
  * Every word the game says.
@@ -247,15 +222,13 @@ export const STRINGS = {
 		"settings": "Settings", "leaderboard": "Leaderboard", "back": "Back",
 		"audio": "Sound", "sfx": "Sound", "haptics": "Buzz",
 		"visual": "Look", "atmosphere": "Weather", "flashing": "Gentle flashes",
-		"colourblind": "Colour-blind palette", "lefthand": "Left-handed",
+		"lefthand": "Left-handed",
 		"game": "Flight", "difficulty": "How hard", "account": "Account",
-		"playgames": "Google Play Games", "restore": "Restore purchases",
-		"language": "Language", "legal": "Legal", "privacy": "Privacy policy",
-		"terms": "Terms", "deletedata": "Delete my data", "licences": "Open-source licences",
-		"about": "About", "version": "Version", "seed": "Last run seed",
+		"language": "Language",
+		"about": "About", "version": "Version",
 		"off": "Off", "full": "Full", "on": "On", "reduced": "Some",
 		"kids": "Kids", "easy": "Easy", "normal": "Normal", "hard": "Hard", "pro": "Pro",
-		"owned": "Worn", "wear": "Wear", "locked": "Locked",
+		"owned": "Worn", "wear": "Wear",
 		"streak": "Streak", "best": "Best", "feathers": "Feathers",
 		"tagline": "One touch. Storm, deep and sky.",
 		"credits": "Credits", "madeby": "Made by", "builtwith": "Built with",
@@ -265,17 +238,16 @@ export const STRINGS = {
 		"entercode": "Recovery code", "restoreacct": "Restore it",
 		"respawns": "Respawns", "getrespawns": "More hearts",
 		"copycode": "Copy the code", "paynow": "Pay with Paystack", "ihavepaid": "I've paid",
-		"share": "Share", "sharebest": "Tell someone",
-		"suggest": "Pick one", "keepname": "Keep my name",
+		"sharebest": "Tell someone",
+		"suggest": "Pick one",
 		"choosename": "What shall we call you?", "wellflown": "Well flown",
-		"days": "days", "streaksaved": "Streak held", "streakboard": "Longest streaks",
+		"days": "days", "streaksaved": "Streak held",
 		"threemore": "Three more", "orname": "Or make one up",
 		"guest": "Flying as a guest", "resume": "Back to it", "quit": "Leave the sky",
 		"flyagain": "Fly again", "keepflying": "Keep flying", "keepgoing": "Keep this round going",
 		"newbest": "A new best",
 		"clipped": "Clipped", "down": "Down", "unranked": "off the board",
 		"tapflap": "TAP TO FLAP", "clickflap": "CLICK TO FLAP", "orspace": "or press space",
-		"hazard": "SOMETHING AHEAD · CLIMB OR DIVE",
 		"alltime": "All time", "you": "You", "saved": "Saved",
 		"nonet": "No connection. Everything you have flown is safe on this phone.",
 		"offline": "Offline — make one up instead.",
@@ -285,15 +257,13 @@ export const STRINGS = {
 		"settings": "Mipangilio", "leaderboard": "Ubao wa Alama", "back": "Rudi",
 		"audio": "Sauti", "sfx": "Sauti", "haptics": "Mtetemo",
 		"visual": "Mwonekano", "atmosphere": "Hali ya anga", "flashing": "Mwangaza mpole",
-		"colourblind": "Rangi kwa upofu wa rangi", "lefthand": "Mkono wa kushoto",
+		"lefthand": "Mkono wa kushoto",
 		"game": "Safari", "difficulty": "Ugumu", "account": "Akaunti",
-		"playgames": "Google Play Games", "restore": "Rejesha manunuzi",
-		"language": "Lugha", "legal": "Kisheria", "privacy": "Sera ya faragha",
-		"terms": "Masharti", "deletedata": "Futa data yangu", "licences": "Leseni huria",
-		"about": "Kuhusu", "version": "Toleo", "seed": "Mbegu ya mchezo",
+		"language": "Lugha",
+		"about": "Kuhusu", "version": "Toleo",
 		"off": "Zima", "full": "Kamili", "on": "Washa", "reduced": "Kiasi",
 		"kids": "Watoto", "easy": "Rahisi", "normal": "Kawaida", "hard": "Ngumu", "pro": "Bingwa",
-		"owned": "Imevaliwa", "wear": "Vaa", "locked": "Imefungwa",
+		"owned": "Imevaliwa", "wear": "Vaa",
 		"streak": "Mfululizo", "best": "Bora", "feathers": "Manyoya",
 		"tagline": "Mguso mmoja. Dhoruba, kina na anga.",
 		"credits": "Waliohusika", "madeby": "Imetengenezwa na",
@@ -303,17 +273,16 @@ export const STRINGS = {
 		"entercode": "Msimbo wa kurejesha", "restoreacct": "Nirudishie",
 		"respawns": "Nafasi zaidi", "getrespawns": "Mioyo zaidi",
 		"copycode": "Nakili msimbo", "paynow": "Lipa kwa Paystack", "ihavepaid": "Nimelipa",
-		"share": "Shiriki", "sharebest": "Mwambie mtu",
-		"suggest": "Chagua moja", "keepname": "Baki na jina langu",
+		"sharebest": "Mwambie mtu",
+		"suggest": "Chagua moja",
 		"choosename": "Tukuite nani?", "wellflown": "Safari njema",
-		"days": "siku", "streaksaved": "Mfululizo umeshikilia", "streakboard": "Mifululizo mirefu",
+		"days": "siku", "streaksaved": "Mfululizo umeshikilia",
 		"threemore": "Mengine matatu", "orname": "Au buni lako",
 		"guest": "Unaruka kama mgeni", "resume": "Rudi kwenye mchezo", "quit": "Ondoka angani",
 		"flyagain": "Ruka tena", "keepflying": "Endelea kuruka", "keepgoing": "Endelea na raundi hii",
 		"newbest": "Bora kuliko zote",
 		"clipped": "Umegusa", "down": "Umeanguka", "unranked": "nje ya ubao",
 		"tapflap": "GUSA ILI KURUKA", "clickflap": "BOFYA ILI KURUKA", "orspace": "au bonyeza space",
-		"hazard": "KUNA KITU MBELE · PANDA AU SHUKA",
 		"alltime": "Wakati wote", "you": "Wewe", "saved": "Imehifadhiwa",
 		"nonet": "Hakuna mtandao. Kila ulichoruka kipo salama kwenye simu hii.",
 		"offline": "Nje ya mtandao — buni jina lako.",
@@ -367,12 +336,8 @@ export const DOVE_FRAMES = [
 	],
 ] as const;
 
-export const FLAP_SEQUENCE = [0, 0, 3, 3, 1] as const;
-
-export const FLAP_FRAME_S = 0.055 as const;
-
 export const GROUND_HZ = {
-	"mast": [   
+	"mast": [
 	"................",
 	".......LL.......",
 	"......LWWL......",
@@ -384,7 +349,7 @@ export const GROUND_HZ = {
 	"WWWKKKKWWKKKKWWW",
 	"WWWWWWWWWWWWWWWW",
 	],
-	"kelp": [   
+	"kelp": [
 	".....W..........",
 	".....W....W.....",
 	"..W..WK...W.....",
@@ -396,7 +361,7 @@ export const GROUND_HZ = {
 	"WWWWWWWWWWWWWWWW",
 	"WWWWWWWWWWWWWWWW",
 	],
-	"rib": [    
+	"rib": [
 	".......WW.......",
 	"......WWWW......",
 	"......WWWW......",
@@ -408,7 +373,7 @@ export const GROUND_HZ = {
 	"WWWWWWWKKWWWWWWW",
 	"WWWWWWWWWWWWWWWW",
 	],
-	"tower": [  
+	"tower": [
 	"......WWWW......",
 	"....WWWWWWWW....",
 	"...WWWWWWWWWW...",
@@ -423,7 +388,7 @@ export const GROUND_HZ = {
 } as const;
 
 export const AIR_HZ = {
-	"mast": [   
+	"mast": [
 	"WW............WW",
 	".WWW........WWW.",
 	"..WWWW....WWWW..",
@@ -433,7 +398,7 @@ export const AIR_HZ = {
 	"......WWWW.....O",
 	"................",
 	],
-	"kelp": [   
+	"kelp": [
 	"....WWWWWWWW....",
 	"..WWWWWWWWWWWW..",
 	".WWWWWWWWWWWWWW.",
@@ -443,7 +408,7 @@ export const AIR_HZ = {
 	"...W...W...W....",
 	"..W....W....W...",
 	],
-	"rib": [    
+	"rib": [
 	"WWW..........WWW",
 	"WWWW........WWWW",
 	".WWWWWWWWWWWWWW.",
@@ -453,7 +418,7 @@ export const AIR_HZ = {
 	"WWWW........WWWW",
 	"WWW..........WWW",
 	],
-	"tower": [  
+	"tower": [
 	".......WW.......",
 	".....WWWWWW.....",
 	"...WWWWKKWWWW...",
@@ -473,7 +438,7 @@ export const GATE_PATTERN = {
 } as const;
 
 export const LANDMARKS = {
-	"mast": [   
+	"mast": [
 	"..........W.............",
 	"..........W.............",
 	".........WWW......W.....",
@@ -489,7 +454,7 @@ export const LANDMARKS = {
 	"..WWWWWWWWWWWWWWWWWW....",
 	"....WWWWWWWWWWWWWW......",
 	],
-	"kelp": [   
+	"kelp": [
 	"........................",
 	"..................WW....",
 	".................WWW....",
@@ -505,7 +470,7 @@ export const LANDMARKS = {
 	"WWW.....................",
 	"WW......................",
 	],
-	"rib": [    
+	"rib": [
 	"....WWWWWWWWWWWWWW......",
 	"...W..............W.....",
 	"..W................W....",
@@ -521,7 +486,7 @@ export const LANDMARKS = {
 	"W....................W..",
 	"W....................W..",
 	],
-	"tower": [  
+	"tower": [
 	"........................",
 	"..........WWWW..........",
 	"..........WWWW..........",

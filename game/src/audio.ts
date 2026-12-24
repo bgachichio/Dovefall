@@ -11,6 +11,8 @@
 //   death   tone 340 -> 90   160 ms   sawtooth   0.42
 //   tap     tone 420 -> 420   35 ms   sine       0.26
 //   chapter arp  520 700 880 110 ms              0.30
+//
+// `close` is this build's own: a bright pair for a gate threaded narrowly.
 
 import { load } from './store.ts';
 
@@ -29,6 +31,7 @@ const BANK: Record<string, Voice> = {
   death: { tone: { from: 340, to: 90, ms: 160, type: 'sawtooth', gain: 0.42 * G } },
   tap: { tone: { from: 420, to: 420, ms: 35, type: 'sine', gain: 0.26 * G } },
   pb: { arp: [700, 880, 1046], ms: 75, gain: 0.40 * G },
+  close: { arp: [988, 1319], ms: 45, gain: 0.30 * G },
   chapter: { arp: [520, 700, 880], ms: 110, gain: 0.30 * G },
 };
 

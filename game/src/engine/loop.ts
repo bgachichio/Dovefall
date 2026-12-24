@@ -22,8 +22,6 @@ const MAX_CATCHUP = MAX_STEPS_PER_FRAME * FIXED;
 export interface LoopHandle {
   stop(): void;
   resize(): void;
-  /** CSS pixels of the drawing box, and the scale from design units to them. */
-  metrics(): { w: number; h: number; scale: number; dpr: number };
 }
 
 export interface LoopOptions {
@@ -88,7 +86,7 @@ export function startLoop(o: LoopOptions): LoopHandle {
     if (!last) last = now;
     let dt = (now - last) / 1000;
     last = now;
-    if (!sim) return;
+    if (!sim) { acc = 0; return; }
     if (o.paused()) { acc = 0; return; }
 
     if (dt > MAX_CATCHUP) dt = MAX_CATCHUP;
@@ -111,7 +109,7 @@ export function startLoop(o: LoopOptions): LoopHandle {
     }
 
     g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-    draw(g, sim, o.getSkin());
+    draw(g, sim, o.getSkin(), acc, dt);
 
     o.onFrame?.(sim);
   }
@@ -122,7 +120,6 @@ export function startLoop(o: LoopOptions): LoopHandle {
   return {
     stop() { cancelAnimationFrame(raf); },
     resize,
-    metrics: () => ({ w: cssW, h: cssH, scale, dpr }),
   };
 }
 

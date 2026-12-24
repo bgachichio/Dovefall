@@ -11,6 +11,9 @@ import { createServer } from 'node:http';
 import { readFileSync, existsSync, mkdirSync } from 'node:fs';
 import { join, dirname, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import worker from '../../worker/src/index.js';
+import { issueSession } from '../../worker/src/auth.js';
+import { makeEnv } from '../../worker/test/harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const DIST = join(HERE, '..', 'dist');
@@ -136,6 +139,7 @@ function serve() {
 
 const PHONE = { viewport: { width: 393, height: 745 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true };
 const pw = await loadPlaywright();
+if (process.env.CI && browserReason(pw)) throw new Error(browserReason(pw));
 const LAUNCH = { args: ['--no-sandbox', '--disable-dev-shm-usage'] };
 
 describe('Dovefall in a browser', {
@@ -344,7 +348,7 @@ describe('Dovefall in a browser', {
         ...extra,
       }));
       if (url.pathname === '/v1/auth/guest' || url.pathname === '/v1/me') {
-        return send({ token: 'test-token', player: me });
+        return send({ token: 'test-token', player: me, bests: [{ mode: 'normal', score: 123 }] });
       }
       if (url.pathname.startsWith('/v1/board/daily')) {
         return send({ day: '2026-09-03', seed: 'D0FE', entries: others(6) });
@@ -358,7 +362,7 @@ describe('Dovefall in a browser', {
     await ctx.addInitScript(() => {
       localStorage.setItem('dovefall.v1', JSON.stringify({
         rev: 1, installId: '77777777-7777-7777-7777-777777777777',
-        bests: { normal: 123 }, feathers: 0, owned: ['dove'], tutorialDone: true,
+        bests: { normal: 456 }, feathers: 0, owned: ['dove'], tutorialDone: true,
         name: '', tag: '', token: '', respawns: 0,
       }));
     });
@@ -375,14 +379,15 @@ describe('Dovefall in a browser', {
     });
     await page.click('button:has-text("Leaderboard")');
 
-    // All time: bestFor('normal') IS exactly what this board ranks by, so a
-    // player missing from the visible rows still gets an honest "you" row.
+    // The "you" row is the score the server holds. The local best of 456 came
+    // from a continued flight, which never ranks, so it must not appear.
     await page.waitForSelector('text=All time');
     await page.waitForSelector('text=Zzz Test Player', { timeout: 5000 });
     assert.ok(
       await page.locator('text=00123').count() > 0,
-      'the all-time "you" row does not show the local best it actually ranks by',
+      'the all-time "you" row does not show the ranked score',
     );
+    assert.equal(await page.locator('text=00456').count(), 0, 'an unranked best was shown on the board');
 
     // Today's Sky (daily): this save has no local number for "today", so
     // there must be no fabricated "you" row putting an all-time score under
@@ -442,7 +447,7 @@ describe('Dovefall in a browser', {
       localStorage.setItem('dovefall.v1', JSON.stringify({
         rev: 1, installId: '44444444-1111-1111-1111-111111111111',
         bests: {}, feathers: 0, owned: ['dove'], tutorialDone: true,
-        name: 'Tester', tag: '0001', token: '', respawns: 0,
+        name: 'Tester', tag: '0001', token: 't', respawns: 0,
         settings: { sfx: false, haptics: false, atmos: 2, flashing: false, lefthand: false,
           mode: 'normal', skin: 'dove', lang: 'en', theme: 'dark', fontScale: 1 },
       }));
@@ -483,6 +488,7 @@ describe('Dovefall in a browser', {
     // zero — and that the death it already recorded is not recorded twice.
     const ctx = await browser.newContext(PHONE);
     let runSubmissions = 0;
+    let paid = false;
     let respawnCalls = 0;
     await ctx.route('**/v1/**', (route) => {
       const url = new URL(route.request().url());
@@ -490,9 +496,9 @@ describe('Dovefall in a browser', {
       if (url.pathname === '/v1/runs') { runSubmissions += 1; return send({ accepted: true, personal_best: false }); }
       if (url.pathname === '/v1/respawns') {
         respawnCalls += 1;
-        // Credited on the first check this reload makes — mirrors a webhook
-        // that had already landed by the time the redirect fires.
-        return send({ balance: 3, pay_code: 'K7M2QX9F', pay_link: null, per_payment: 3, min_kes: 50 });
+        // Credited while the player is away at Paystack: nothing before the
+        // reload, three hearts on the first check after it.
+        return send({ balance: paid ? 3 : 0, pay_code: 'K7M2QX9F', pay_link: null, per_payment: 3, min_kes: 50 });
       }
       if (url.pathname === '/v1/respawns/spend') return send({ ok: true, balance: 2 });
       return send({});
@@ -502,7 +508,7 @@ describe('Dovefall in a browser', {
       localStorage.setItem('dovefall.v1', JSON.stringify({
         rev: 1, installId: '55555555-2222-2222-2222-222222222222',
         bests: {}, feathers: 0, owned: ['dove'], tutorialDone: true,
-        name: 'Tester', tag: '0002', token: '', respawns: 0,
+        name: 'Tester', tag: '0002', token: 't', respawns: 0,
         settings: { sfx: false, haptics: false, atmos: 2, flashing: false, lefthand: false,
           mode: 'normal', skin: 'dove', lang: 'en', theme: 'dark', fontScale: 1 },
       }));
@@ -523,6 +529,7 @@ describe('Dovefall in a browser', {
     await page.click('button:has-text("Keep this round going")');
     await page.waitForSelector('text=K7M2QX9F');
 
+    paid = true;
     // The redirect: an actual navigation to a fresh load of this same origin,
     // carrying ?paid=1 — not a mock, the real path a browser takes.
     await page.goto(`${base}?${apiParam}&paid=1`, { waitUntil: 'networkidle' });
@@ -541,6 +548,188 @@ describe('Dovefall in a browser', {
     assert.equal(runSubmissions, 1, 'the restored death was submitted again — the same run counted twice');
 
     assert.deepEqual(errors, [], 'no console errors across the redirect and resume');
+    await ctx.close();
+  });
+
+  /** The built game against the real Worker and a real SQLite: no stand-in. */
+  async function real(saved, opts = {}) {
+    const env = makeEnv({ PAYSTACK_SECRET_KEY: 'sk_test', PAYSTACK_LINK: 'https://paystack.shop/pay/dovefall' });
+    const net = { down: false, runs: [] };
+    const ctx = await browser.newContext({ ...PHONE, ...opts });
+    await ctx.route('**/v1/**', async (route) => {
+      const r = route.request();
+      if (net.down) return route.abort();
+      const url = new URL(r.url());
+      const res = await worker.fetch(new Request(url, {
+        method: r.method(), headers: await r.allHeaders(), body: r.postData() ?? undefined,
+      }), env, {});
+      const body = await res.text();
+      if (url.pathname === '/v1/runs') net.runs.push(JSON.parse(body));
+      return route.fulfill({ status: res.status, contentType: 'application/json', body });
+    });
+    if (saved) {
+      await ctx.addInitScript((s) => {
+        if (!localStorage.getItem('dovefall.v1')) localStorage.setItem('dovefall.v1', JSON.stringify(s));
+      }, { rev: 1, installId: '66666666-1111-4111-8111-111111111111', tutorialDone: true, name: 'Real', tag: '', token: '', ...saved });
+    }
+    const page = await ctx.newPage();
+    const open = (q = '') => page.goto(`${base}?api=${encodeURIComponent(base.replace(/\/$/, ''))}${q}`, { waitUntil: 'networkidle' });
+    const saved_ = () => page.evaluate(() => JSON.parse(localStorage.getItem('dovefall.v1')));
+    const crash = async () => {
+      await page.click('button:has-text("Fly")');
+      await page.waitForSelector('text=TAP TO FLAP');
+      await page.locator('canvas').dispatchEvent('pointerdown');
+      await page.waitForSelector('text=Fly again', { timeout: 15000 });
+    };
+    const sql = (q, ...a) => env.DB._raw.prepare(q).all(...a);
+    const flying = () => page.waitForFunction(() => window.__dovefall.sim()?.phase === 'play', null, { timeout: 8000 });
+    return { ctx, page, env, net, open, saved: saved_, crash, sql, flying };
+  }
+
+  test('first launch: the real server suggests names, and makes one player', async () => {
+    const g = await real(null);
+    await g.open();
+    await g.page.waitForSelector('text=What shall we call you?');
+    await g.page.waitForFunction(() => document.querySelectorAll('button').length >= 5);
+    assert.equal(await g.page.locator('text=Offline').count(), 0, 'a connected player was told they are offline');
+    assert.equal(g.sql('SELECT id FROM players').length, 1);
+    await g.ctx.close();
+  });
+
+  test('an expired session signs in again as the same player', async () => {
+    const g = await real({});
+    await g.open();
+    const before = g.sql('SELECT id FROM players');
+    const token = await issueSession(before[0].id, g.env, 1, Math.floor(Date.now() / 1000) - 91 * 86400);
+    await g.page.evaluate((t) => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      localStorage.setItem('dovefall.v1', JSON.stringify({ ...s, token: t }));
+    }, token);
+    await g.open();
+    assert.notEqual((await g.saved()).token, token, 'the dead session was kept');
+    assert.deepEqual(g.sql('SELECT id FROM players'), before);
+    await g.ctx.close();
+  });
+
+  test('a run flown with no signal reaches the board when it returns', async () => {
+    const g = await real({});
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    g.net.down = true;
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    await autopilot(g.page, 2);
+    await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
+    await g.page.waitForFunction(() => JSON.parse(localStorage.getItem('dovefall.v1')).pending?.normal);
+    g.net.down = false;
+    await g.open();
+    await g.page.waitForFunction(() => !JSON.parse(localStorage.getItem('dovefall.v1')).pending.normal);
+    assert.ok(g.sql('SELECT score FROM bests')[0]?.score >= 2);
+    await g.ctx.close();
+  });
+
+  for (const [how, q] of [['before this screen loaded', null], ['and the player reopened the game by hand', '']]) {
+    test(`a payment credited ${how} still resumes the run`, async () => {
+      const g = await real({});
+      await g.open();
+      await g.crash();
+      if (q === null) {
+        g.sql('UPDATE players SET respawns = 3');
+        await g.page.click('button:has-text("Keep this round going")');
+      } else {
+        await g.page.click('button:has-text("Keep this round going")');
+        await g.page.waitForSelector('text=Pay with Paystack');
+        await g.open(q);
+        g.sql('UPDATE players SET respawns = 3');
+        await g.page.click('button:has-text("I\'ve paid")');
+      }
+      await g.flying();
+      await g.page.waitForTimeout(200);
+      assert.equal(g.sql('SELECT respawns FROM players')[0].respawns, 2, 'exactly one heart is spent');
+      await g.ctx.close();
+    });
+  }
+
+  test('feathers are banked once, however often a run is continued', async () => {
+    const g = await real({ settings: { mode: 'kids', sfx: false } });
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    await g.page.evaluate(() => { window.__dovefall.sim().feathers = 40; });
+    await g.page.waitForSelector('text=Keep flying', { timeout: 15000 });
+    const once = (await g.saved()).feathers;
+    await g.page.waitForTimeout(400);
+    await g.page.click('button:has-text("Keep flying")');
+    await g.page.waitForSelector('text=Fly again', { state: 'detached' });
+    await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
+    const gained = (await g.saved()).feathers - once;
+    assert.ok(once >= 40 && gained < 10, `banked ${once}, then ${gained} more`);
+    await g.ctx.close();
+  });
+
+  test('text on the playfield is the same colour in the light theme', async () => {
+    const g = await real({ playStreak: 6 }, { colorScheme: 'light' });
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    const colour = (sel) => g.page.locator(sel).first().evaluate((e) => getComputedStyle(e).color);
+    assert.equal(await colour('.sky span.tabular-nums'), 'rgb(238, 244, 255)', 'the score');
+    await shot(g.page, '17-light-ready');
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    await autopilot(g.page, 6);
+    await shot(g.page, '18-light-playing');
+    await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
+    await g.page.waitForTimeout(400);
+    assert.equal(await colour('.sky .text-6xl'), 'rgb(238, 244, 255)', 'the death panel');
+    await shot(g.page, '19-light-death');
+    await g.ctx.close();
+  });
+
+  test('on a 90 Hz screen the world moves evenly, frame after frame', async () => {
+    const ctx = await browser.newContext(PHONE);
+    await ctx.addInitScript(() => {
+      localStorage.setItem('dovefall.v1', JSON.stringify({ rev: 1, installId: '77777777-1111-4111-8111-111111111111',
+        tutorialDone: true, name: 'Hz', settings: { atmos: 0, sfx: false } }));
+      let cbs = [];
+      const raf = window.requestAnimationFrame.bind(window);
+      let manual = false;
+      window.requestAnimationFrame = (f) => (manual ? cbs.push(f) : raf(f));
+      window.__drive = async (frames) => {
+        manual = true;
+        await new Promise((r) => { raf(() => raf(r)); });
+        const xs = [];
+        const fill = CanvasRenderingContext2D.prototype.fillRect;
+        let seen = null;
+        CanvasRenderingContext2D.prototype.fillRect = function (x, y, w, h) {
+          if (this.canvas.isConnected && seen === null && w > 100 && w < 400 && y === 0) seen = x;
+          return fill.call(this, x, y, w, h);
+        };
+        const s = window.__dovefall.sim();
+        s.gates.splice(0, s.gates.length, { x: 1000, top: 100, base: 100, gap: 1500, passed: false, drift: 0, ph: 0 },
+          { x: 5000, top: 100, base: 100, gap: 1500, passed: false, drift: 0, ph: 0 });
+        let now = performance.now() + 1000;
+        for (let i = 0; i < frames; i++) {
+          s.y = 800; s.vy = 0; s.phase = 'play'; s.countdown = 0;
+          seen = null;
+          now += 1000 / 90;
+          const run = cbs; cbs = [];
+          for (const f of run) f(now);
+          xs.push(seen);
+        }
+        return xs;
+      };
+    });
+    const page = await ctx.newPage();
+    await page.goto(base, { waitUntil: 'networkidle' });
+    await page.click('button:has-text("Fly")');
+    await page.waitForSelector('text=TAP TO FLAP');
+    await page.locator('canvas').dispatchEvent('pointerdown');
+    const xs = await page.evaluate(() => window.__drive(80));
+    const d = xs.slice(6).map((x, i) => xs[i + 5] - x);
+    const wobble = Math.max(...d) - Math.min(...d);
+    console.log(`# 90 Hz: ${Math.min(...d).toFixed(2)} to ${Math.max(...d).toFixed(2)} px a frame`);
+    assert.ok(Math.min(...d) > 0 && wobble < 1.5, `steps vary by ${wobble.toFixed(2)} px`);
     await ctx.close();
   });
 

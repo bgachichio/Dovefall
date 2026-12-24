@@ -40,7 +40,7 @@ import { suggestNames } from './names.js';
 import { advanceStreak, isAlive, milestoneFor } from './streaks.js';
 import { runMaintenance } from './maintenance.js';
 import { report as budgetReport } from './budget.js';
-import { isMode, MODE_ORDER } from './config.js';
+import { isMode, MODE_ORDER, DAILY_MODE } from './config.js';
 import { todayKey, dailySeed, parseSeedCode, seedCode } from './rng.js';
 import * as store from './store.js';
 
@@ -49,6 +49,7 @@ const MAX_SAVE_BYTES = 8 * 1024;
 const MAX_FLAP_TICKS_BYTES = 4 * 1024;
 const SAVE_MIN_INTERVAL_S = 30;
 const LAST_SEEN_STALE_S = 86400;
+const DAILY_SLACK_S = 600;
 const DEVICE_ID_RE = /^[0-9a-fA-F-]{16,64}$/;
 
 export default {
@@ -313,16 +314,15 @@ async function route(request, env, ctx) {
       status,
       rawCode: verdict.raw,
       now,
+      hearts: RESPAWNS_PER_PAYMENT,
     });
-    if (firstTime && status === 'credited') {
-      await store.creditRespawns(db, player.id, RESPAWNS_PER_PAYMENT);
-    }
     return json({ received: true, status, duplicate: !firstTime }, ctx);
   }
 
   // ---------------------------------------------------------------- me
   if (path === '/v1/me' && method === 'GET') {
     const player = await requirePlayer(request, env, db, ctx);
+    await maybeTouch(db, player, now);
     const bests = await store.getBests(db, player.id);
     const today = todayKey();
     return json(
@@ -543,9 +543,17 @@ async function route(request, env, ctx) {
     const day = todayKey();
     const submittedSeed = parseSeedCode(body.seed);
     let dailyReason = null;
-    if (!reason && isDaily) {
-      if (submittedSeed !== dailySeed(day)) dailyReason = 'wrong_daily_seed';
+    let dailyDay = day;
+    if (!reason && isDaily && submittedSeed !== dailySeed(day)) {
+      // Midnight UTC is 3 a.m. in Nairobi. A flight already in the air when the
+      // day turns belongs to the day it took off.
+      dailyDay = todayKey(new Date((now - durationMs / 1000 - DAILY_SLACK_S) * 1000));
+      const yesterday = todayKey(new Date((now - 86400) * 1000));
+      if (dailyDay !== yesterday || submittedSeed !== dailySeed(yesterday)) dailyReason = 'wrong_daily_seed';
     }
+    // The board has no difficulty column because it is meant to be one course.
+    // An older client may still send another mode: that run counts, just not here.
+    const onDailyBoard = isDaily && mode === DAILY_MODE;
     const finalReason = reason || dailyReason;
 
     if (finalReason) {
@@ -570,10 +578,12 @@ async function route(request, env, ctx) {
       flapTicks, playfieldH, build, now,
     });
 
+    const topTen = isPb && await store.inTopTen(db, mode, score);
+
     let dailyPb = false;
-    if (isDaily) {
+    if (onDailyBoard) {
       dailyPb = await store.upsertDaily(db, {
-        day, playerId: player.id, score, durationMs, flapTicks, playfieldH, now,
+        day: dailyDay, playerId: player.id, score, durationMs, flapTicks, playfieldH, now,
       });
     }
 
@@ -584,8 +594,8 @@ async function route(request, env, ctx) {
     if (play.changed) await store.saveStreak(db, player.id, 'play', play);
 
     let daily = store.readStreak(player, 'daily');
-    if (isDaily) {
-      daily = advanceStreak(daily, day);
+    if (onDailyBoard) {
+      daily = advanceStreak(daily, dailyDay);
       if (daily.changed) await store.saveStreak(db, player.id, 'daily', daily);
     }
 
@@ -594,7 +604,8 @@ async function route(request, env, ctx) {
         accepted: true,
         personal_best: isPb,
         daily_best: dailyPb,
-        streaks: streakPayload(play, daily, day, isDaily),
+        top_ten: topTen,
+        streaks: streakPayload(play, daily, day, onDailyBoard),
       },
       ctx,
     );
@@ -611,6 +622,7 @@ async function route(request, env, ctx) {
 
   if (path === '/v1/board/streaks' && method === 'GET') {
     const rows = await store.boardStreaks(db, limitParam(url));
+    const today = todayKey();
     return json(
       {
         board: 'streaks',
@@ -619,7 +631,9 @@ async function route(request, env, ctx) {
           name: r.name,
           tag: tagFor(r.player_id),
           score: r.score,
-          current: r.current,
+          // Stored streaks are only touched when a run lands, so a player who
+          // stopped weeks ago still has a number here. It is not a live one.
+          current: isAlive(store.readStreak(r, 'daily'), today) ? r.daily_streak : 0,
         })),
       },
       ctx,
@@ -702,14 +716,13 @@ async function requirePlayer(request, env, db, ctx) {
   return player;
 }
 
-/** One write per player per day at most, rather than one per request. */
 /** The caller may name the device it is speaking from, for "this device" hints. */
 function bearerDevice(request) {
   const h = request.headers.get('x-dovefall-device') || '';
   return DEVICE_ID_RE.test(h.trim()) ? h.trim() : null;
 }
 
-
+/** One write per player per day at most, rather than one per request. */
 async function maybeTouch(db, player, now) {
   if (now - player.last_seen_at <= LAST_SEEN_STALE_S) return;
   if (await shedding(db, todayKey())) return;   // cosmetic; first to go

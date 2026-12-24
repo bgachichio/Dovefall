@@ -11,7 +11,8 @@ import {
   DOVE_W, DOVE_H, ATMOS_BACKDROP, ATMOS_OBSTACLE, FLASH_ALPHA_MAX,
   LIGHT_MIN, LIGHT_MAX, DUSK_WARM, DAY_LENGTH_PX,
 } from './constants.ts';
-import { VW, VH, GROUND, dsize, doveW, doveH, gateW, type Sim } from './sim.ts';
+import { VW, VH, GROUND, curSpd, dsize, doveW, doveH, gateW, type Sim } from './sim.ts';
+import { drawFx, shakeOffset } from './fx.ts';
 import { reducedFlashing } from '../chrome.ts';
 
 type Palette = Record<string, string>;
@@ -83,12 +84,32 @@ export interface Look {
   kind: string;
 }
 
-/** The palette in force right now: two chapters cross-faded, then the day curve. */
+/**
+ * The palette in force right now: two chapters cross-faded, then the day curve.
+ *
+ * Both curves move in steps too small to see. Left continuous they nudged some
+ * channel by one level about fifteen times a second, and every nudge is a new
+ * key in the sprite cache: the art was being redrawn all flight, not once.
+ */
+const FADE_STEPS = 48;
+const DAY_STEPS = 128;
+let lookKey = '';
+let lookNow: Look;
+
 export function lookOf(s: Sim): Look {
-  const a = CHAPTERS[s.palFrom];
-  const b = CHAPTERS[s.palTo];
-  const t = s.palT;
-  const phase = (s.dist % DAY_LENGTH_PX) / DAY_LENGTH_PX;
+  const fade = Math.round(s.palT * FADE_STEPS);
+  const hour = Math.round(((s.dist % DAY_LENGTH_PX) / DAY_LENGTH_PX) * DAY_STEPS);
+  const id = `${s.palFrom}|${s.palTo}|${fade}|${hour}`;
+  if (id !== lookKey) {
+    lookNow = mixLook(s.palFrom, s.palTo, fade / FADE_STEPS, hour / DAY_STEPS);
+    lookKey = id;
+  }
+  return lookNow;
+}
+
+function mixLook(from: number, to: number, t: number, phase: number): Look {
+  const a = CHAPTERS[from];
+  const b = CHAPTERS[to];
   const daylight = LIGHT_MIN + (LIGHT_MAX - LIGHT_MIN) * (0.5 + 0.5 * Math.cos(phase * Math.PI * 2));
   const warm = DUSK_WARM * Math.max(0, Math.sin(phase * Math.PI * 2));
 
@@ -112,30 +133,46 @@ export function lookOf(s: Sim): Look {
 }
 
 // ------------------------------------------------------------------ draw
-export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string): void {
+/**
+ * `lead` is how far the wall clock is past the last physics tick. Drawing the
+ * world where it is NOW, rather than where that tick left it, is what makes it
+ * glide: a 90 Hz screen gets one tick on some frames and two on others, and
+ * without this the gates visibly stutter between the two.
+ */
+export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string, lead = 0, dt = 0): void {
   const L = lookOf(s);
   const px = dsize();
   const calm = reducedFlashing();
+  const flying = s.phase === 'play' && s.countdown === 0;
+  const shift = flying ? curSpd(s) * lead : 0;
+  unit = 1 / (g.getTransform().a || 1);
   g.imageSmoothingEnabled = false;
 
   // sky and the three parallax bands
   g.fillStyle = L.sky;
-  g.fillRect(0, 0, VW, VH);
+  g.fillRect(0, 0, VW + 2, VH + 2);   // past the edge: a part-covered last row keeps old pixels
 
-  drawLandmarks(g, s, L, px);
+  const [sx, sy] = shakeOffset(dt);
+  g.save();
+  if (!calm) g.translate(sx, sy);
+
+  drawLandmarks(g, s, L, px, shift);
 
   const horizon = VH * 0.70;
   g.fillStyle = L.far;
-  g.fillRect(0, horizon, VW, VH - horizon);
+  // Wider than the view on every side, so a shake never shows the edge.
+  g.fillRect(-40, horizon, VW + 80, VH - horizon + 40);
   g.fillStyle = L.mid;
-  g.fillRect(0, VH * 0.80, VW, VH * 0.20);
+  g.fillRect(-40, VH * 0.80, VW + 80, VH * 0.20 + 40);
   g.fillStyle = L.gnd;
-  g.fillRect(0, VH * GROUND, VW, VH * (1 - GROUND));
+  g.fillRect(-40, VH * GROUND, VW + 80, VH * (1 - GROUND) + 40);
 
   drawParticles(g, s, L);
-  drawGates(g, s, L, px);
-  drawHazards(g, s, L, px);
-  drawDove(g, s, skinId, px, calm);
+  drawGates(g, s, L, px, shift);
+  drawHazards(g, s, L, shift);
+  drawDove(g, s, skinId, px, calm, s.phase === 'ready' || s.countdown > 0 ? 0 : s.vy * lead);
+  drawFx(g, dt);
+  g.restore();
 
   // Death flash, capped for photosensitivity — and skipped outright when the
   // player, or their phone, has asked for less flashing.
@@ -145,17 +182,22 @@ export function draw(g: CanvasRenderingContext2D, s: Sim, skinId: string): void 
   }
 }
 
-function drawLandmarks(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number): void {
+/** One device pixel, in design units. Rounding to design units instead made
+ *  everything land up to a pixel off its true path, unevenly. */
+let unit = 1;
+const snap = (v: number) => Math.round(v / unit) * unit;
+
+function drawLandmarks(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shift: number): void {
   for (const p of s.props) {
     const kind = CHAPTERS[p.ci].kind as keyof typeof LANDMARKS;
     const map = LANDMARKS[kind];
     if (!map) continue;
     const sprite = raster(`lm-${kind}`, map, { W: L.far }, px * 2);
-    g.drawImage(sprite, Math.round(p.x), Math.round(VH * 0.70 - sprite.height));
+    g.drawImage(sprite, snap(p.x - shift * 0.17), Math.round(VH * 0.70 - sprite.height));
   }
 }
 
-function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number): void {
+function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number, shift: number): void {
   const w = gateW();
   const kind = L.kind as keyof typeof GATE_PATTERN;
   const pattern = GATE_PATTERN[kind];
@@ -164,10 +206,10 @@ function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number): vo
     : null;
 
   for (const gate of s.gates) {
-    const x = Math.round(gate.x);
+    const x = snap(gate.x - shift);
     if (x > VW || x + w < 0) continue;
-    const top = Math.round(gate.top);
-    const bottomY = Math.round(gate.top + gate.gap);
+    const top = snap(gate.top);
+    const bottomY = snap(gate.top + gate.gap);
 
     for (const [y, h] of [[0, top], [bottomY, VH - bottomY]] as const) {
       if (h <= 0) continue;
@@ -189,35 +231,37 @@ function drawGates(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number): vo
   }
 }
 
-function drawHazards(g: CanvasRenderingContext2D, s: Sim, L: Look, px: number): void {
+// Each sprite is centred on its hitbox. They used to share a left edge, and the
+// art is up to four times wider: the peak you saw was not the peak you hit.
+function drawHazards(g: CanvasRenderingContext2D, s: Sim, L: Look, shift: number): void {
   const kind = L.kind as keyof typeof GROUND_HZ;
   for (const z of s.hz) {
-    if (z.x > VW || z.x + z.w < 0) continue;
+    const mid = z.x - shift * (z.k === 'a' ? 1 + z.vx : 1) + z.w / 2;
+    if (mid > VW * 1.25 || mid < -VW * 0.25) continue;
     if (z.k === 'g') {
       const map = GROUND_HZ[kind];
       if (!map) continue;
       const size = Math.max(1, Math.round(z.h / map.length));
       const sprite = raster(`gh-${kind}`, map, { W: L.hzg, K: L.obd, L: L.obt }, size);
-      g.drawImage(sprite, Math.round(z.x), Math.round(VH * GROUND - sprite.height));
+      g.drawImage(sprite, snap(mid - sprite.width / 2), Math.round(VH * GROUND - sprite.height));
     } else {
       const map = AIR_HZ[kind];
       if (!map) continue;
       const size = Math.max(1, Math.round(z.h / map.length));
       const sprite = raster(`ah-${kind}`, map, { W: L.hza, K: L.obd, O: L.obt }, size);
-      g.drawImage(sprite, Math.round(z.x), Math.round(z.y - sprite.height / 2));
+      g.drawImage(sprite, snap(mid - sprite.width / 2), snap(z.y - sprite.height / 2));
     }
-    void px;
   }
 }
 
-function drawDove(g: CanvasRenderingContext2D, s: Sim, skinId: string, px: number, calm = false): void {
+function drawDove(g: CanvasRenderingContext2D, s: Sim, skinId: string, px: number, calm: boolean, drop: number): void {
   const skin = SKINS.find((k) => k.id === skinId) ?? SKINS[0];
   const pal: Palette = { W: skin.W, G: skin.G, D: skin.D, E: skin.E, O: skin.O };
   const frame = frameFor(s);
   const sprite = raster(`dove-${skinId}-${frame}`, DOVE_FRAMES[frame], pal, px);
 
   g.save();
-  g.translate(VW * 0.26, s.y);
+  g.translate(VW * 0.26, s.y + drop);
   g.rotate(s.rot);
   // Invulnerability has to be legible without strobing at 3 Hz: when flashing
   // is reduced the dove goes steadily translucent instead of blinking.

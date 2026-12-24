@@ -14,8 +14,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  MODES, MODE_ORDER, RANKED_MODES, BANDS, RAMP, DOVE_W, DOVE_H, DOVE_FRAMES, DOVE_DIVISOR,
+  MODES, MODE_ORDER, DAILY_MODE, BANDS, RAMP, DOVE_W, DOVE_H, DOVE_FRAMES, DOVE_DIVISOR,
 } from '../src/engine/constants.ts';
+import { MODE_ORDER as RANKED_MODES, DAILY_MODE as SERVER_DAILY } from '../../worker/src/config.js';
 import { createSim, spawn, step, curGap, curSpd, hitbox, doveH, isKids, VH } from '../src/engine/sim.ts';
 
 /** autoload/Config.gd, as it stood before 2026-09-09. */
@@ -197,6 +198,7 @@ test('kids mode still flies — the gap is wide but reachable', () => {
 test('every mode in the picker exists in the tuning table', () => {
   for (const m of MODE_ORDER) assert.ok(MODES[m], `${m} is offered but has no tuning`);
   for (const m of RANKED_MODES) assert.ok(MODE_ORDER.includes(m), `${m} is ranked but not offered`);
+  assert.equal(DAILY_MODE, SERVER_DAILY, 'the daily board would refuse every daily run');
   assert.equal(BANDS[0].from, 0);
   assert.equal(RAMP[0].from, 0);
 });

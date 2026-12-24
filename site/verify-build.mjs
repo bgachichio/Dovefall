@@ -6,7 +6,7 @@
 // this is a deploy worth making.
 //
 //   node verify-build.mjs public/dovefallgame
-//   node verify-build.mjs public/dovefallgame --origin https://gachichio.org/dovefallgame/
+//   node verify-build.mjs public/dovefallgame --origin https://play.gachichio.org/dovefallgame/
 
 import { readdirSync, statSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';

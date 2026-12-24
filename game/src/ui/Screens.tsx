@@ -165,18 +165,14 @@ export function Leaderboard({ onBack }: { onBack: () => void }) {
           {rows.map((r) => (
             <Row key={`${r.rank}-${r.tag}`} r={r} me={r.name === s.name && r.tag === s.tag} />
           ))}
-          {/* Only the all-time board has a local number that is honestly the
-              same stat as the rows above it — bestFor(boardMode) is exactly
-              what All time ranks by. The daily board ranks a score for ONE
-              day, and the streaks board ranks a best/current pair; this
-              screen keeps no local copy of either, and showing an all-time
-              flight score in their place — once literally in the streak
-              column — was a bug, not a fallback. */}
-          {kind === 'all' && rows.length > 0 && !mine && (
+          {/* Only the all-time board has a local copy of what it ranks by.
+              Showing that number on the daily or streak board would be a lie,
+              and so would a continued flight's best on this one. */}
+          {kind === 'all' && rows.length > 0 && !mine && s.ranked[boardMode] > 0 && (
             <>
               <div className="my-3 h-px bg-slot-2" />
               <Row
-                r={{ rank: 0, name: s.name || t('you'), tag: s.tag, score: bestFor(boardMode) }}
+                r={{ rank: 0, name: s.name || t('you'), tag: s.tag, score: s.ranked[boardMode] }}
                 me
               />
             </>
@@ -213,11 +209,13 @@ function Row({ r, me }: { r: api.BoardEntry; me: boolean }) {
 const POLL_WINDOW_MS = 3 * 60_000;
 const POLL_EVERY_MS = 4_000;
 
-export function Respawns({ onBack, justPaid, onCredited }: {
+export function Respawns({ onBack, justPaid, waiting, onCredited }: {
   onBack: () => void;
-  justPaid?: boolean;
+  justPaid: boolean;
+  /** A dead run is behind this screen, held for a heart. */
+  waiting: boolean;
   /** Called once, with the new balance, the moment a credit is detected. */
-  onCredited?: (balance: number) => void;
+  onCredited?: (balance: number, paid: boolean) => void;
 }) {
   const [info, setInfo] = useState<api.RespawnInfo | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
@@ -227,7 +225,7 @@ export function Respawns({ onBack, justPaid, onCredited }: {
   // What the balance was before this payment, and the timers doing the
   // watching. Refs, not state — a running interval must read the CURRENT
   // baseline on its next tick, not the one captured when it started.
-  const baseline = useRef<number | null>(null);
+  const baseline = useRef(load().respawns);
   const pollId = useRef<number | null>(null);
   const windowId = useRef<number | null>(null);
 
@@ -245,10 +243,15 @@ export function Respawns({ onBack, justPaid, onCredited }: {
     const r = await api.respawns().catch(() => null);
     if (!r) return;
     setInfo(r);
-    if (baseline.current != null && r.respawns > baseline.current) {
-      setCredited(r.respawns - baseline.current);
+    const gained = r.respawns - baseline.current;
+    // A run waiting on a heart needs one to exist, not to be seen arriving. The
+    // payment is often credited before this screen has loaded, and a rise that
+    // happened earlier can never be noticed later.
+    if (gained > 0 || (waiting && r.respawns > 0)) {
+      baseline.current = r.respawns;
+      if (gained > 0) setCredited(gained);
       stopWatching();
-      onCredited?.(r.respawns);
+      onCredited?.(r.respawns, gained > 0);
     }
   };
 
@@ -261,22 +264,8 @@ export function Respawns({ onBack, justPaid, onCredited }: {
   };
 
   useEffect(() => {
-    if (justPaid) {
-      // This load IS the trip back from Paystack's own redirect — the
-      // primary path, not the backstop. `load()` still holds the balance
-      // from BEFORE the tab navigated away (nothing here has written to it
-      // since), so it is exactly the baseline a "+N credited" banner needs,
-      // even though this component only just mounted and never watched the
-      // payment happen.
-      baseline.current = load().respawns;
-      checkOnce();
-      // The redirect usually means the webhook has already landed by the
-      // time it fires. This is only for the rare case it hasn't yet — a
-      // short backstop, not the 3-minute window a fresh "Pay" tap gets.
-      startWatching(30_000);
-    } else {
-      api.respawns().then(setInfo).catch(() => setMsg('No connection.'));
-    }
+    checkOnce().then(() => setInfo((i) => { if (!i) setMsg('No connection.'); return i; }));
+    if (justPaid || waiting) startWatching(POLL_WINDOW_MS);
     return stopWatching;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -352,7 +341,6 @@ export function Respawns({ onBack, justPaid, onCredited }: {
           <Button
             onClick={() => {
               setMsg('Looking…');
-              if (baseline.current == null) baseline.current = info?.respawns ?? 0;
               checkOnce().finally(() => setMsg(null));
               // One explicit check right now, then keep watching for a
               // while in case the webhook is still in flight — the same

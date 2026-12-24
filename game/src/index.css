@@ -42,6 +42,25 @@
   color-scheme: light;
 }
 
+/* Everything that sits on the playfield keeps the dark palette in either theme.
+   The sky does not change with the phone's theme, so text over it must not
+   either: themed, the light palette printed a navy score with a black outline. */
+:root .sky {
+  --color-ink: #0D1420;
+  --color-slot: #1B2536;
+  --color-slot-2: #243247;
+  --color-paper: #EEF4FF;
+  --color-dim: #9EB3D1;
+  --color-copper: #B0642A;
+  --color-gold: #F0C07A;
+  color: var(--color-paper);
+  color-scheme: dark;
+}
+
+/* The score answers each gate. */
+.pop { animation: pop 180ms ease-out; }
+@keyframes pop { from { transform: scale(1.35); } to { transform: scale(1); } }
+
 /* Reduced flashing. The renderer drops the death flash and the strobe on its
    own; this is the DOM half — nothing on a menu may pulse. */
 :root[data-flashing="reduced"] *,

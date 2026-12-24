@@ -4,10 +4,9 @@
 // "Redirect after payment" setting is what brings it back, but that return
 // trip is a fresh page load. The in-memory sim, gates and all, does not
 // survive that; nothing does, short of putting a copy somewhere that does.
-// This is that somewhere: a one-shot snapshot, written the instant "More
-// hearts" is tapped from a dead run and taken the instant a fresh boot's
-// ?paid=1 marker says this load IS that return trip — so the credit that
-// follows can put the player back exactly where they fell instead of just
+// This is that somewhere: a snapshot written the instant a dead run goes to buy
+// a heart, and taken by the next boot however the player got back — so the
+// credit that follows can put the player back exactly where they fell instead of just
 // updating a balance on a screen with nothing behind it.
 
 import { Rng } from './engine/rng.ts';
@@ -28,6 +27,11 @@ export function persistDeadRun(s: Sim): void {
       sim: { ...rest, rng: { state: rng.state, currentSeed: rng.currentSeed } },
     }));
   } catch { /* best effort — worst case the credit only updates the balance */ }
+}
+
+/** The run was resumed or abandoned: a later boot must not bring it back. */
+export function forgetDeadRun(): void {
+  try { localStorage.removeItem(KEY); } catch { /* nothing to forget */ }
 }
 
 /** One-shot: removed whether or not it turns out to be usable. */

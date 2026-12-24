@@ -118,6 +118,19 @@ export async function boardAllTime(db, mode, limit = BOARD_LIMIT) {
   return results || [];
 }
 
+/** Capped at ten rows read, so asking costs the same on a board of a million. */
+export async function inTopTen(db, mode, score) {
+  const row = await db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT 1 FROM bests b JOIN players p ON p.id = b.player_id
+          WHERE b.mode = ?1 AND b.score > ?2 AND p.banned = 0 LIMIT 10)`,
+    )
+    .bind(mode, score)
+    .first();
+  return row.n < 10;
+}
+
 export async function boardDaily(db, day, limit = BOARD_LIMIT) {
   const { results } = await db
     .prepare(
@@ -162,12 +175,16 @@ export async function logReject(db, { playerId, mode, score, durationMs, reason,
     .run();
 }
 
-/** Right to erasure. Cascades to bests, daily and saves via the FK. */
+/**
+ * Right to erasure, all or nothing. Bests, daily, saves and devices cascade
+ * from the player row; rejects carry no foreign key, so they go by name.
+ * Payments stay: they are the audit trail for real money.
+ */
 export async function deletePlayer(db, playerId) {
-  await db.prepare('DELETE FROM saves  WHERE player_id = ?1').bind(playerId).run();
-  await db.prepare('DELETE FROM bests  WHERE player_id = ?1').bind(playerId).run();
-  await db.prepare('DELETE FROM daily  WHERE player_id = ?1').bind(playerId).run();
-  await db.prepare('DELETE FROM players WHERE id = ?1').bind(playerId).run();
+  await db.batch([
+    db.prepare('DELETE FROM rejects WHERE player_id = ?1').bind(playerId),
+    db.prepare('DELETE FROM players WHERE id = ?1').bind(playerId),
+  ]);
 }
 
 export async function touchLastSeen(db, playerId, now) {
@@ -202,8 +219,8 @@ export async function findByRecoveryHash(db, hash) {
  * bothers to do this at all.
  *
  * If the new device was already carrying a throwaway guest, it is unbound. An
- * empty guest (no sign-in, no scores) is deleted outright; one with scores is
- * left in place rather than quietly destroyed.
+ * empty guest (no sign-in, no scores, no paid hearts) is deleted outright;
+ * anything else is left in place rather than quietly destroyed.
  */
 export async function claimRecovery(db, player, deviceId, now) {
   const squatter = await findByDeviceId(db, deviceId);
@@ -216,7 +233,7 @@ export async function claimRecovery(db, player, deviceId, now) {
       .bind(squatter.id)
       .first();
     const otherDevices = (await countDevices(db, squatter.id)) - 1;
-    if (!squatter.google_sub && (scores?.n || 0) === 0 && otherDevices <= 0) {
+    if (!squatter.google_sub && !squatter.respawns && (scores?.n || 0) === 0 && otherDevices <= 0) {
       await db.prepare('DELETE FROM players WHERE id = ?1').bind(squatter.id).run();
     }
   }
@@ -246,13 +263,6 @@ export async function findByPayCode(db, code) {
   return db.prepare('SELECT * FROM players WHERE pay_code = ?1').bind(code).first();
 }
 
-export async function creditRespawns(db, playerId, n) {
-  await db
-    .prepare('UPDATE players SET respawns = respawns + ?2 WHERE id = ?1')
-    .bind(playerId, n)
-    .run();
-}
-
 /** Single guarded decrement: two devices racing cannot spend the same one. */
 export async function spendRespawn(db, playerId) {
   const res = await db
@@ -263,18 +273,30 @@ export async function spendRespawn(db, playerId) {
 }
 
 /**
- * Record a payment reference exactly once. Returns false when the reference
- * was already seen — the idempotency guard against webhook retries.
+ * Record a payment reference exactly once, and add its hearts in the same
+ * transaction. Returns false when the reference was already seen — the
+ * idempotency guard against webhook retries.
+ *
+ * One batch, credit first: as two separate writes, a failure between them left
+ * a recorded reference with no hearts, and the retry that should have repaired
+ * it was then refused as a duplicate.
  */
-export async function recordPayment(db, { reference, playerId, amount, currency, status, rawCode, now }) {
-  const res = await db
+export async function recordPayment(db, { reference, playerId, amount, currency, status, rawCode, now, hearts }) {
+  const record = db
     .prepare(
       `INSERT OR IGNORE INTO payments (reference, player_id, amount, currency, status, raw_code, at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
     )
-    .bind(reference, playerId, amount, currency, status, rawCode, now)
-    .run();
-  return (res.meta?.changes || 0) > 0;
+    .bind(reference, playerId, amount, currency, status, rawCode, now);
+  const credit = db
+    .prepare(
+      `UPDATE players SET respawns = respawns + ?2
+        WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM payments WHERE reference = ?3)`,
+    )
+    .bind(playerId, hearts, reference);
+
+  const results = await db.batch(status === 'credited' ? [credit, record] : [record]);
+  return (results.at(-1).meta?.changes || 0) > 0;
 }
 
 
@@ -407,7 +429,8 @@ export function readStreak(player, kind) {
 export async function boardStreaks(db, limit = 50) {
   const { results } = await db
     .prepare(
-      `SELECT p.id AS player_id, p.name, p.daily_best AS score, p.daily_streak AS current
+      `SELECT p.id AS player_id, p.name, p.daily_best AS score, p.daily_streak,
+              p.daily_best, p.daily_last_day, p.daily_grace_week
          FROM players p
         WHERE p.banned = 0 AND p.daily_best > 0
         ORDER BY p.daily_best DESC, p.created_at ASC

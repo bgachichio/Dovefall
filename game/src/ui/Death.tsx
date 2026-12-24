@@ -8,11 +8,15 @@ import { pad5 } from './Hud.tsx';
 import { shareScore } from './share.ts';
 import { isKids, type Sim } from '../engine/sim.ts';
 import type { Streak } from '../net/api.ts';
+import { load } from '../store.ts';
 
-export function DeathPanel({ sim, best, isPb, streak, respawns, tutorial, armed, onRetry, onHome, onRespawn, onBuy, name, tag }: {
+export function DeathPanel({ sim, best, isPb, top10, earned, streak, respawns, tutorial, armed, onRetry, onHome, onRespawn, onBuy, name, tag }: {
   sim: Sim;
   best: number;
   isPb: boolean;
+  top10: boolean;
+  /** Feathers this flight just put in the bank. */
+  earned: number;
   streak: Streak | null;
   respawns: number;
   tutorial: boolean;
@@ -34,7 +38,7 @@ export function DeathPanel({ sim, best, isPb, streak, respawns, tutorial, armed,
   async function share() {
     const outcome = await shareScore({
       score: sim.score, name: name || 'A dove', tag, mode: sim.mode,
-      skin: 'dove', isPb,
+      skin: load().settings.skin, isPb,
     });
     setShared(outcome === 'copied' ? 'Copied — go and paste it' : outcome === 'intent' ? 'Opening X…' : null);
   }
@@ -45,7 +49,7 @@ export function DeathPanel({ sim, best, isPb, streak, respawns, tutorial, armed,
       style={{ background: 'var(--scrim)' }}
     >
       <div className="w-full px-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] pt-6">
-        <div className="mx-auto w-full max-w-md text-[#EEF4FF]">
+        <div className="mx-auto w-full max-w-md">
           <div className="mb-1 text-center text-sm uppercase tracking-[0.2em] text-dim">
             {tutorial ? t('wellflown') : sim.deathCause === 'floor' ? t('down') : t('clipped')}
           </div>
@@ -53,10 +57,11 @@ export function DeathPanel({ sim, best, isPb, streak, respawns, tutorial, armed,
             {pad5(sim.score)}
           </div>
           <div className="mb-5 mt-1 text-center text-sm text-dim">
-            {isPb ? <span className="text-gold">{t('newbest')}</span> : <>{t('best')} {pad5(best)}</>}
-            {streak && streak.current > 0 && (
+            {isPb ? <span className="text-gold">{t('newbest')}{top10 && ' · TOP 10'}</span> : <>{t('best')} {pad5(best)}</>}
+            {streak && streak.current > 1 && (
               <> · 🔥 {streak.current} {t('days')}{streak.outcome === 'saved' ? ` · ${t('streaksaved')}` : ''}</>
             )}
+            {earned > 0 && <> · +{earned} ✦</>}
             {sim.respawnUsed && !kids && <> · <span className="text-dim/70">{t('unranked')}</span></>}
           </div>
 

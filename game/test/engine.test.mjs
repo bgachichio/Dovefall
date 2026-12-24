@@ -8,13 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Rng, GODOT_CHECKSUM, dailySeed, seedCode } from '../src/engine/rng.ts';
 import {
-  createSim, step, queueFlap, spawn, replayBlob, continueRun, canRestart, die,
+  createSim, step, queueFlap, spawn, replayBlob, continueRun, canRestart, 
   VW, VH, doveW, doveH, curGap, gateW, bandFor, rampFor, chapterIndex,
 } from '../src/engine/sim.ts';
 import { MAX_STEPS_PER_FRAME } from '../src/engine/loop.ts';
 import { gatePitch } from '../src/audio.ts';
 import {
-  FIXED, TERMINAL_MULT, MODES, CROSSFADE_S, RESTART_MS, SW_COUNTDOWN_S, SW_MIN_SCORE,
+  FIXED, TERMINAL_MULT, MODES, CROSSFADE_S, RESTART_MS, SW_COUNTDOWN_S,
 } from '../src/engine/constants.ts';
 
 // ------------------------------------------------------------------ the anchor
@@ -275,7 +275,7 @@ test('the respawn countdown freezes the world, t included', () => {
 });
 
 test('the countdown lands on exactly zero, not a float short of it', () => {
-  // SW_COUNTDOWN_S / FIXED is an exact integer of ticks (264), but neither
+  // SW_COUNTDOWN_S / FIXED is an exact integer of ticks (252), but neither
   // number is exact in binary floating point: ticking down by FIXED that
   // many times lands on 5.49e-15, not 0 — confirmed directly, outside this
   // engine, before writing the fix. `countdown > 0` gates the overlay in the
@@ -330,26 +330,41 @@ test('the gate tone climbs a semitone every five points', () => {
   assert.ok(gatePitch(50) > gatePitch(25));
 });
 
-test('deaths carry across runs, or the second wind is never offered', () => {
-  // Game.gd kept session_deaths on the Game node, which outlived a run. A
-  // fresh Sim per run reset it to zero, and SW_MIN_SESSION_DEATHS could then
-  // never be met from a first death — so the offer effectively vanished.
-  const first = createSim({ seed: 1 });
-  first.phase = 'play';
-  first.score = SW_MIN_SCORE;
-  die(first, 0);
-  assert.equal(first.sessionDeaths, 1);
-  assert.equal(first.swOffer, false, 'not on the first death of a sitting');
+test('every opening overlaps the last by more than a dove', () => {
+  // The dove is wider than the space between gates, so it is inside one opening
+  // before it has left the previous. Before spawn() enforced this, 28% of late
+  // gates on pro and 14% on hard had no line through them at any skill.
+  for (const mode of ['easy', 'normal', 'hard', 'pro']) {
+    for (const score of [25, 30, 50]) {
+      for (let seed = 1; seed <= 60; seed++) {
+        const s = createSim({ mode, seed, atmos: 0 });
+        s.score = score;
+        spawn(s, 0);
+        for (let i = 0; i < 40; i++) {
+          const a = s.gates.at(-1);
+          spawn(s, 0);
+          const b = s.gates.at(-1);
+          const open = Math.min(a.base + a.gap, b.base + b.gap) - Math.max(a.base, b.base);
+          assert.ok(open > doveH() * s.m.hit + 60, `${mode} seed ${seed} score ${score}: ${open.toFixed(0)}px`);
+        }
+      }
+    }
+  }
+});
 
-  const second = createSim({ seed: 2, sessionDeaths: first.sessionDeaths });
-  second.phase = 'play';
-  second.score = SW_MIN_SCORE;
-  die(second, 0);
-  assert.equal(second.swOffer, true, 'offered on the second');
-
-  const lowScore = createSim({ seed: 3, sessionDeaths: 5 });
-  lowScore.phase = 'play';
-  lowScore.score = SW_MIN_SCORE - 1;
-  die(lowScore, 0);
-  assert.equal(lowScore.swOffer, false, 'and never below the score floor');
+test('threading a gate closely pays a second feather, and never a point', () => {
+  const pass = (clearance) => {
+    const s = createSim({ seed: 1, atmos: 0 });
+    queueFlap(s, 0);
+    step(s, 0);
+    s.hz = [];
+    s.vy = 0;
+    s.y = 900;
+    s.gates = [{ x: VW * 0.26 - (doveW() * s.m.hit) / 2 - gateW() + 1, gap: 800, passed: false, drift: 0, ph: 0,
+      top: 900 - (doveH() * s.m.hit) / 2 - clearance, base: 0 }];
+    step(s, 0);
+    return { score: s.score, feathers: s.feathers, close: s.events.includes('close') };
+  };
+  assert.deepEqual(pass(20), { score: 1, feathers: 2, close: true });
+  assert.deepEqual(pass(200), { score: 1, feathers: 1, close: false });
 });

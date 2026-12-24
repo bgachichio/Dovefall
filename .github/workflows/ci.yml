@@ -1,5 +1,5 @@
 # Every push runs the suite. The determinism test is the one that matters:
-# if the server's port of Rng.gd stops reproducing 4075699207, the server and
+# if the server's port of Rng.gd stops reproducing 4074801275, the server and
 # the game no longer share a physics and nothing else here can be trusted.
 name: test
 
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - run: npm test
       - name: Fail on known vulnerabilities
         run: npm audit --audit-level=high
@@ -47,20 +47,19 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       # This is the package a player downloads, so it gets the same gate the
       # server does. It did not, until a vite advisory went unnoticed here
       # while the worker job was failing on wrangler's.
       - name: Fail on known vulnerabilities
         run: npm audit --audit-level=high
-      # The engine tests first: they are fast and they hold the checksum.
-      - run: npm test
       - run: npm run build
       # Through the project's own playwright, so the browser build matches the
       # library. `npx playwright install` resolves whatever version npx feels
       # like and downloads browsers the tests then cannot launch.
       - run: npx playwright install --with-deps chromium
-      # One command now covers both suites — 22 engine, 7 browser.
+      # Engine and browser suites together. In CI a missing browser is a failure,
+      # not a skip.
       - run: npm test
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
@@ -82,16 +81,14 @@ jobs:
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
           node-version: 22
-      - run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: npm ci --no-audit --no-fund
       - name: Fail on known vulnerabilities
         run: npm audit --audit-level=high
-      # A deploy that would bypass the mobile-only gate must fail here, not
-      # after it is live.
       - name: Build the game and preflight the bundle
         run: |
-          (cd ../game && npm install --no-audit --no-fund && npm run build)
+          (cd ../game && npm ci --no-audit --no-fund && npm run build)
           npm run sync
-          node verify-build.mjs public/dovefallgame
+          npm run verify
 
   patches:
     runs-on: ubuntu-latest

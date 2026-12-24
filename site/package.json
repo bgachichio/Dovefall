@@ -6,7 +6,7 @@
   "description": "The Dovefall bundle, served as Cloudflare Workers static assets.",
   "scripts": {
     "sync": "rm -rf public/dovefallgame && mkdir -p public/dovefallgame && cp -r ../game/dist/. public/dovefallgame/",
-    "verify": "node verify-build.mjs public/dovefallgame",
+    "verify": "node verify-build.mjs public/dovefallgame --origin https://play.gachichio.org/dovefallgame/",
     "deploy": "npm run sync && npm run verify && wrangler deploy",
     "preview": "wrangler dev"
   },

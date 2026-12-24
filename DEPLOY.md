@@ -9,14 +9,12 @@ outside it is the domain, `gachichio.org`, which you already own.
 | | What | Where | If it stops |
 |---|---|---|---|
 | `game/` | The game itself — canvas + React, **110 KB over the wire**, any browser | built to `game/dist/` | nothing to play |
-| `site/` | A Worker that serves that bundle as static assets | `gachichio.org/dovefallgame/` | nothing to play |
+| `site/` | A Worker that serves that bundle as static assets | `play.gachichio.org/dovefallgame/` | nothing to play |
 | `worker/` | The API — accounts, scores, saves, payments | `dovefall-api.<sub>.workers.dev` | the game still plays; no board, no new scores |
 | D1 `dovefall` | The database | already created | the API returns errors; local saves are untouched |
 
-**There is no game engine and no download.** The Godot project is still the
-source of the tuned constants — `game/tools/port-constants.mjs` transforms them
-into TypeScript — and it remains the Android build path, but the web game is
-its own thing and nothing on the web waits for Godot.
+**There is no game engine and no download.** The tuned constants live in
+`game/src/engine/constants.ts`, and nothing on the web waits for Godot.
 
 **The riskiest step is §6c**, the DNS move — and the risk is your Zoho email
 and an enabled DNSSEC, not the website. Everything before it is additive and
@@ -224,10 +222,8 @@ Expect `"ok": true` and a `budget` block well under 80%, then a table count of
 
 ```bash
 cd ../site
-npm install
-npm run sync                                     # copies game/dist in
-node verify-build.mjs public/dovefallgame --origin https://gachichio.org/dovefallgame/
-npx wrangler deploy
+npm ci
+npm run deploy        # copies game/dist in, runs the preflight, then deploys
 ```
 
 The preflight **blocks the deploy** on: the bundle being loaded by a plain
@@ -460,7 +456,6 @@ point in the port and is cheap to re-break.
 | 4 | ★ Lock the phone for a minute mid-run, unlock | The world resumes; it does **not** lurch forward |
 | 5 | Take a respawn and watch the countdown | Nothing moves. Not even a drifting gate |
 | 6 | Die while tapping fast | The panel ignores you for a third of a second — you do not skip your own score |
-| 7 | Die twice in a sitting with a score over 8 | The second wind is offered on the second death, not never |
 
 ### 7b · The first run
 

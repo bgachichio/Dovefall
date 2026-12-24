@@ -10,6 +10,7 @@
 
 import type { CSSProperties } from 'react';
 import { type Sim } from '../engine/sim.ts';
+import { COUNT_BEAT_S } from '../engine/constants.ts';
 import { load } from '../store.ts';
 import { t } from './kit.tsx';
 
@@ -56,19 +57,9 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
   onMute: () => void;
   onPause: () => void;
 }) {
-  // The chapter banner is gone. It named the place you were flying through in
-  // the middle of the only moment that needs your eyes, and the place is
-  // already unmistakable — the whole sky changes colour. The chapters still
-  // exist, and are still listed in Credits where there is time to read them.
-
   // Left-handed HUD: the score and mute move right, the pause button left, so
   // the controls sit under the thumb that is holding the phone.
   const lefty = load().settings.lefthand;
-
-  const hazardNear = Boolean(
-    sim && sim.phase === 'play'
-    && sim.hz.some((z) => z.x > 1080 * 0.26 && z.x < 1080 * 0.95),
-  );
 
   return (
     <div className="pointer-events-none absolute inset-0 select-none
@@ -81,17 +72,22 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
             aria-label={muted ? 'Unmute' : 'Mute'}
             style={{ width: 44, height: 44 }}
             className="pointer-events-auto grid place-items-center rounded-lg border-2
-                       border-paper/70 bg-black/25 text-[10px] font-bold tracking-wider text-paper/80"
+                       border-paper/70 bg-black/55 text-[10px] font-bold tracking-wider text-paper"
           >
             {muted ? 'OFF' : 'SND'}
           </button>
-          <span className="font-display text-3xl font-bold tabular-nums" style={HUD_OUTLINE}>
+          <span
+            key={score}
+            className={`font-display text-3xl font-bold tabular-nums ${score > 0 ? 'pop' : ''}
+                        ${best > 0 && score > best ? 'text-gold' : ''}`}
+            style={HUD_OUTLINE}
+          >
             {pad5(score)}
           </span>
         </div>
 
         <div className="flex items-center gap-3">
-          <span className="font-display text-3xl font-bold tabular-nums text-paper/75" style={HUD_OUTLINE}>
+          <span className="font-display text-3xl font-bold tabular-nums text-dim" style={HUD_OUTLINE}>
             {pad5(best)}
           </span>
           {top10 && (
@@ -103,36 +99,30 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
             onClick={onPause}
             aria-label="Pause"
             style={{ width: 44, height: 44 }}
-            className="pointer-events-auto grid place-items-center rounded-lg bg-black/25 text-lg text-paper/80"
+            className="pointer-events-auto grid place-items-center rounded-lg bg-black/55"
           >
-            ⏸
+            <span className="flex gap-1.5">
+              <span className="h-4 w-1.5 bg-paper" /><span className="h-4 w-1.5 bg-paper" />
+            </span>
           </button>
         </div>
       </div>
 
       {streak > 1 && sim?.phase === 'ready' && (
-        <div className="mt-2 text-center font-display text-xs tracking-widest text-gold">
+        <div className="mt-2 text-center font-display text-sm font-bold tracking-widest text-gold" style={HUD_OUTLINE}>
           🔥 {streak} {t('days')}
         </div>
       )}
 
       {sim?.phase === 'ready' && (
         <div className="absolute inset-x-0 bottom-[18%] text-center">
-          <div className="font-display text-lg font-bold tracking-widest drop-shadow-[0_2px_0_rgba(0,0,0,.6)]">
+          <div className="font-display text-lg font-bold tracking-widest" style={HUD_OUTLINE}>
             {touchFirst() ? t('tapflap') : t('clickflap')}
           </div>
-          <div className="mt-1 text-xs text-paper/60">{touchFirst() ? '' : t('orspace')}</div>
+          <div className="mt-1 text-xs font-bold" style={HUD_OUTLINE}>{touchFirst() ? '' : t('orspace')}</div>
         </div>
       )}
 
-      {hazardNear && (
-        <div className="absolute inset-x-0 bottom-[12%] flex justify-center px-6">
-          <span className="rounded-md border-2 border-ink bg-gold px-3 py-2 text-center
-                           font-display text-[11px] font-bold tracking-widest text-ink">
-            {t('hazard')}
-          </span>
-        </div>
-      )}
     </div>
   );
 }
@@ -141,7 +131,7 @@ export function CountdownOverlay({ seconds }: { seconds: number }) {
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center">
       <span className="font-display text-7xl font-bold tabular-nums text-paper" style={COUNTDOWN_OUTLINE}>
-        {Math.ceil(seconds)}
+        {Math.ceil(seconds / COUNT_BEAT_S)}
       </span>
     </div>
   );

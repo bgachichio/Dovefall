@@ -6,6 +6,8 @@
 // in a private window, in a WebView with site data blocked, and inside a
 // thumbnail capture.
 
+import type { RunSubmission } from './net/api.ts';
+
 const KEY = 'dovefall.v1';
 
 export interface Settings {
@@ -27,10 +29,14 @@ export interface Save {
   rev: number;
   installId: string;
   bests: Record<string, number>;
+  /** What the leaderboard holds for this player. `bests` can be higher: it
+   *  counts continued flights, which never rank. */
+  ranked: Record<string, number>;
+  /** Best unsent run per mode, waiting for a connection. */
+  pending: Record<string, { day: string; run: RunSubmission }>;
   feathers: number;
   owned: string[];
   tutorialDone: boolean;
-  sessionDeaths: number;
   settings: Settings;
   /** Server identity, mirrored so the title screen can render offline. */
   name: string;
@@ -45,10 +51,11 @@ const DEFAULTS: Save = {
   rev: 0,
   installId: '',
   bests: {},
+  ranked: {},
+  pending: {},
   feathers: 0,
   owned: ['dove'],
   tutorialDone: false,
-  sessionDeaths: 0,
   settings: {
     sfx: true, haptics: true, atmos: 2, flashing: false,
     lefthand: false, mode: 'normal', skin: 'dove', lang: 'en',

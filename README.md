@@ -8,7 +8,7 @@ inside the free plan. Accounts without email addresses, a leaderboard that can
 be trusted, streaks that forgive one bad day, and paid respawns that can never
 buy rank.
 
-Source: **github.com/bgachichio/Dovefall** · Play: **https://gachichio.org/dovefallgame** — phone, tablet or desktop, in
+Source: **github.com/bgachichio/Dovefall** · Play: **https://play.gachichio.org/dovefallgame/** — phone, tablet or desktop, in
 any browser. A tap, a click or the space bar; there is only ever one input.
 
 **110 KB over the wire.** No engine, no download, no app store.
@@ -22,18 +22,17 @@ any browser. A tap, a click or the space bar; there is only ever one input.
 | `DEPLOY.md` | **Start here.** Clean checkout to live, with a gameplay validation pass |
 | `game/` | The game: engine, renderer, React shell. `npm test` runs the engine tests; `test/play.test.mjs` plays it in a real browser |
 | `game/PARITY.md` | Does the web build still play like the Android build? Line by line, with the five things that had drifted |
-| `worker/` | The API: Worker + D1, zero runtime dependencies. `npm test` runs 130 tests |
+| `worker/` | The API: Worker + D1, zero runtime dependencies. `npm test` runs its suite against real SQLite |
 | `site/` | The Worker that serves the bundle. `npm run verify` preflights a deploy |
 | `godot/` | The original Android project as patches, and the source of every tuned constant |
 | `f2p-infrastructure.md` | The costing and architecture analysis this came from |
 
 ## Where the numbers come from
 
-`game/tools/port-constants.mjs` transforms `Config.gd` and `Art.gd` out of the
-Godot project into TypeScript. Gravity, the flap impulse, the gap table, the
-chapter palettes and every pixel map were tuned over the life of the Android
-build; retyping them by hand would introduce exactly the one-digit error nobody
-finds until a player says it feels wrong. Regenerate with `npm run port`.
+`game/src/engine/constants.ts` is the source. The numbers were tuned over the life
+of the Android build and then retuned for the web, so edit them there, with care.
+`worker/src/config.js` mirrors the few the server checks, and tests hold the two
+together.
 
 ## The load-bearing tests
 

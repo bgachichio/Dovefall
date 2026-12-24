@@ -32,6 +32,9 @@ export const MODES = {
 /** The ranked ladder. Every mode with a leaderboard, and no others. */
 export const MODE_ORDER = ['easy', 'normal', 'hard', 'pro'];
 
+/** The daily challenge is one course for everybody, so it is one difficulty. */
+export const DAILY_MODE = 'normal';
+
 /** Config.gd BANDS — a band boundary changes gap and speed and nothing else. */
 export const BANDS = [
   { from: 0,  gap_x: 1.167, spd_x: 1.00 },

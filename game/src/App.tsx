@@ -7,12 +7,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  canRestart, continueRun, createSim, isKids, replayBlob, secondWind, VH,
-  type ModeId, type Sim,
+  canRestart, continueRun, createSim, isKids, replayBlob, VH,
+  type Sim,
 } from './engine/sim.ts';
 import { dailySeed, randomSeed, seedCode, todayKey } from './engine/rng.ts';
 import { attachInput, startLoop, type LoopHandle } from './engine/loop.ts';
-import { VERSION } from './engine/constants.ts';
+import { burst } from './engine/fx.ts';
+import { DAILY_MODE, VERSION } from './engine/constants.ts';
 import * as api from './net/api.ts';
 import { bestFor, load, recordRun, save, setSetting } from './store.ts';
 import { Hud, CountdownOverlay } from './ui/Hud.tsx';
@@ -20,7 +21,7 @@ import { DeathPanel } from './ui/Death.tsx';
 import { Account, Credits, Leaderboard, NameScreen, Pause, Respawns, Settings, Title, Wardrobe } from './ui/Screens.tsx';
 import { buzz, gatePitch, play as playSound } from './audio.ts';
 import { applyChrome, watchSystemTheme } from './chrome.ts';
-import { persistDeadRun, takeDeadRun } from './deadrun.ts';
+import { forgetDeadRun, persistDeadRun, takeDeadRun } from './deadrun.ts';
 
 type Route = 'title' | 'name' | 'run' | 'board' | 'settings' | 'credits' | 'wardrobe' | 'account' | 'respawns';
 
@@ -54,13 +55,13 @@ export default function App() {
   // Computed once, at mount, never re-derived: a later render must not see
   // this go true again just because something else touched the URL.
   const [justPaid] = useState(consumePaidMarker);
-  // The one case a fresh boot has a run to hand back: the redirect from
-  // Paystack landed, and "More hearts" left a dead run waiting for exactly
-  // this. Taken (and cleared) at most once per boot — see deadrun.ts.
-  const [restoredDeadRun] = useState(() => (justPaid ? takeDeadRun() : null));
+  // A run that died and went to buy a heart, handed back to a fresh boot. Not
+  // only on the redirect: a player who comes back by reopening the app, or whose
+  // tab was reloaded, is waiting for the same thing — see deadrun.ts.
+  const [restoredDeadRun] = useState(takeDeadRun);
   const simRef = useRef<Sim | null>(restoredDeadRun);
   const [route, setRoute] = useState<Route>(
-    !stored.tutorialDone ? 'name' : justPaid ? 'respawns' : 'title',
+    !stored.tutorialDone ? 'name' : justPaid || restoredDeadRun ? 'respawns' : 'title',
   );
   /** The listeners below are created once; this is how they read the live route. */
   const routeRef = useRef<Route>(route);
@@ -76,19 +77,19 @@ export default function App() {
   const [streaks, setStreaks] = useState({ play: stored.playStreak, daily: stored.dailyStreak });
   const [isPb, setIsPb] = useState(false);
   const [lastStreak, setLastStreak] = useState<api.Streak | null>(null);
-  const [top10, setTop10] = useState(false);
+  /** The mode this player is known to hold a top-ten place in. */
+  const [top10, setTop10] = useState<string | null>(null);
+  const [earned, setEarned] = useState(0);
   // Config.RESTART_MS. For a third of a second after a death nothing on the
   // panel responds: the tap that killed you is still in the air, and nobody
   // wants to lose the score they have not finished reading.
   const [armed, setArmed] = useState(false);
 
-  const mode = stored.settings.mode as ModeId;
+  const mode = simRef.current?.mode ?? stored.settings.mode;
   const best = bestFor(mode);
   // Read inside the loop's callbacks, which are created once.
   const bestRef = useRef(best);
   bestRef.current = best;
-  /** Deaths this sitting, carried across runs — see SimOptions.sessionDeaths. */
-  const sessionDeathsRef = useRef(0);
 
   // A handle on the live sim, for automated play. Localhost only — the same
   // rule as the API override, and for the same reason: on a real host this
@@ -105,15 +106,17 @@ export default function App() {
   // ---------------------------------------------------------------- boot
   useEffect(() => {
     applyChrome();
+    // Taking it cleared it. Keep a copy until the run is resumed or dropped, so
+    // a second reload while the payment is still landing does not lose it.
+    if (restoredDeadRun) persistDeadRun(restoredDeadRun);
     return watchSystemTheme();
   }, []);
 
   useEffect(() => {
     if (!api.online()) return;
-    const s = load();
-    const first = s.token ? api.me() : api.signInGuest();
-    first
+    api.me()
       .then((m) => {
+        void api.flushRuns();
         setRespawns(m.respawns ?? 0);
         if (m.streaks) {
           setStreaks({ play: m.streaks.play.current, daily: m.streaks.daily.current });
@@ -133,7 +136,7 @@ export default function App() {
       canvas,
       frame,
       stage,
-      getSim: () => simRef.current,
+      getSim: () => (routeRef.current === 'run' ? simRef.current : null),
       getSkin: () => load().settings.skin,
       paused: () => pausedRef.current,
       onEvents: (events, s) => {
@@ -147,6 +150,10 @@ export default function App() {
           } else if (e === 'death') {
             playSound('death');
             buzz(20);
+            burst(s, 'death', load().settings.skin);
+          } else if (e === 'close') {
+            playSound('close');
+            burst(s, 'close', load().settings.skin);
           } else if (e === 'continue') {
             playSound('pb');
           } else {
@@ -177,8 +184,14 @@ export default function App() {
     // nothing, and in a one-touch game that is the whole feel.
     const detach = attachInput(
       canvas,
-      () => (pausedRef.current ? null : simRef.current),
-      () => { playSound('flap'); buzz(12); },
+      // Null once dead, so Space and Enter reach the panel's own buttons.
+      () => (pausedRef.current || routeRef.current !== 'run' || simRef.current?.phase === 'dead'
+        ? null : simRef.current),
+      () => {
+        playSound('flap');
+        buzz(12);
+        if (simRef.current) burst(simRef.current, 'flap', load().settings.skin);
+      },
     );
     return () => {
       detach();
@@ -245,13 +258,13 @@ export default function App() {
     const s = load();
     const seed = opts.daily ? dailySeed(todayKey()) : randomSeed();
     simRef.current = createSim({
-      mode: s.settings.mode as ModeId,
+      mode: opts.daily ? DAILY_MODE : s.settings.mode,
       seed,
       daily: opts.daily,
       tutorial: opts.tutorial,
       atmos: s.settings.atmos,
-      sessionDeaths: sessionDeathsRef.current,
     });
+    forgetDeadRun();
     setIsPb(false);
     setLastStreak(null);
     setPhase('ready');
@@ -274,8 +287,9 @@ export default function App() {
     if (!s || phase !== 'dead' || submitted.current === s.diedAt) return;
     submitted.current = s.diedAt;
 
-    sessionDeathsRef.current = s.sessionDeaths;
     const pb = recordRun(s.mode, s.score, s.feathers);
+    setEarned(s.feathers);
+    s.feathers = 0; // banked: a continued run must not pay out the same ones again
     setIsPb(pb);
     if (s.tutorial) { save({ tutorialDone: true }); return; }
     // Kids mode is not on the ladder and never touches the network. A child's
@@ -290,7 +304,6 @@ export default function App() {
       is_daily: s.daily,
       flap_ticks: replayBlob(s),
       playfield_h: VH,
-      second_wind_used: s.swUsed,
       respawn_used: s.respawnUsed,
       assist_active: s.assist > 0,
       build: `web-${VERSION}`,
@@ -300,7 +313,7 @@ export default function App() {
         save({ playStreak: r.streaks.play.current, dailyStreak: r.streaks.daily.current });
         setLastStreak(r.streaks.play);
       }
-      if (r.personal_best) setTop10(true);
+      if (r.personal_best) setTop10(r.top_ten ? s.mode : null);
     }).catch(() => { /* the score is safe on this phone */ });
   }, [phase]);
 
@@ -312,7 +325,7 @@ export default function App() {
   // reading 'settings', so Back on settings went to settings — a button that
   // visibly did nothing. A stack is the honest structure; the mistake was
   // storing a place instead of a path.
-  const stackRef = useRef<Route[]>([]);
+  const stackRef = useRef<Route[]>(restoredDeadRun ? ['run'] : []);
   const go = useCallback((to: string) => {
     // Read the current route from the ref and push OUTSIDE the updater. React
     // is allowed to call a state updater more than once for a single update,
@@ -339,6 +352,7 @@ export default function App() {
     setMutedState(!load().settings.sfx);
   }, []);
   const backToTitle = () => {
+    forgetDeadRun();
     simRef.current = null;
     stackRef.current = [];
     routeRef.current = 'title';
@@ -356,7 +370,7 @@ export default function App() {
     if (respawns <= 0) { go('respawns'); return; }
     setRespawns((n) => n - 1);
     api.spendRespawn().then((r) => setRespawns(r.respawns)).catch(() => { /* offline: allow it */ });
-    if (s.swOffer) secondWind(s); else continueRun(s);
+    continueRun(s);
   }, [respawns, go]);
 
   // Fires the moment a payment credits hearts — from any path that notices
@@ -373,9 +387,9 @@ export default function App() {
   // anything onto the stack for it to pop. Reached from Settings with no
   // run in progress, `s` is null and this is a no-op beyond the balance
   // update, which is exactly right.
-  const onCredited = useCallback((newBalance: number) => {
+  const onCredited = useCallback((newBalance: number, paid: boolean) => {
     setRespawns(newBalance);
-    window.tally?.click('purchased'); // hearts were credited: a paying customer, the strongest proof Tally can record
+    if (paid) window.tally?.click('purchased'); // hearts were credited: a paying customer, the strongest proof Tally can record
     const s = simRef.current;
     if (!s || s.phase !== 'dead') return;
     stackRef.current = [];
@@ -383,9 +397,9 @@ export default function App() {
     setRoute('run');
     setRespawns((n) => Math.max(0, n - 1));
     api.spendRespawn().then((r) => setRespawns(r.respawns)).catch(() => { /* offline: allow it */ });
-    if (s.swOffer) secondWind(s); else continueRun(s);
+    forgetDeadRun();
+    continueRun(s);
   }, []);
-
 
   // ---------------------------------------------------------------- view
   const sim = simRef.current;
@@ -399,7 +413,7 @@ export default function App() {
           rather than spreading to the window edges. */}
       <div
         ref={frameRef}
-        className="absolute inset-0 flex items-center justify-center overflow-hidden"
+        className="sky absolute inset-0 flex items-center justify-center overflow-hidden"
         style={{ visibility: showGame ? 'visible' : 'hidden' }}
       >
         <div ref={stageRef} className="relative">
@@ -410,7 +424,7 @@ export default function App() {
               score={score}
               best={best}
               streak={streaks.play}
-              top10={top10}
+              top10={top10 === sim.mode}
               muted={muted}
               onMute={() => { const m = !muted; setMutedState(m); setSetting('sfx', !m); }}
               onPause={doPause}
@@ -427,6 +441,8 @@ export default function App() {
             sim={sim}
             best={best}
             isPb={isPb}
+            top10={top10 === sim.mode}
+            earned={earned}
             streak={lastStreak}
             respawns={respawns}
             tutorial={sim.tutorial}
@@ -459,7 +475,7 @@ export default function App() {
         />
       )}
       {route === 'board' && <Leaderboard onBack={back} />}
-      {route === 'respawns' && <Respawns onBack={back} justPaid={justPaid} onCredited={onCredited} />}
+      {route === 'respawns' && <Respawns onBack={back} justPaid={justPaid} waiting={sim?.phase === 'dead'} onCredited={onCredited} />}
       {route === 'settings' && <Settings onBack={back} go={go} />}
       {route === 'account' && <Account onBack={back} />}
       {route === 'wardrobe' && <Wardrobe onBack={back} />}

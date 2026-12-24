@@ -17,7 +17,7 @@
 import {
   FIXED, TERMINAL_MULT, MODES, BANDS, RAMP, CHAPTERS, CHAPTER_CYCLE_STEP,
   DOVE_W, DOVE_H, DOVE_DIVISOR, LANDMARK_GAP, PARTICLES,
-  SW_MIN_SCORE, SW_MIN_SESSION_DEATHS, SW_CLEAR_AHEAD, SW_INVULN_S, SW_COUNTDOWN_S,
+  SW_CLEAR_AHEAD, SW_INVULN_S, SW_COUNTDOWN_S,
   CROSSFADE_S, RESTART_MS,
 } from './constants.ts';
 import { Rng } from './rng.ts';
@@ -27,10 +27,10 @@ export const VH = 1920;
 export const GROUND = 0.88;      // Game.gd — floor line as a fraction of VH
 const TAU = Math.PI * 2;
 
-export type ModeId = 'easy' | 'normal' | 'hard' | 'pro';
+export type ModeId = 'kids' | 'easy' | 'normal' | 'hard' | 'pro';
 
 /** One row of Config.MODES. Widened from the generated literal type so a Sim
- *  can hold any of the four without TypeScript pinning it to "normal". */
+ *  can hold any of them without TypeScript pinning it to "normal". */
 export interface Mode {
   grav: number; flap: number; gap: number; spd: number;
   gsp: number; hit: number; coy: number;
@@ -61,6 +61,7 @@ export interface Sim {
   t: number;
   tick: number;
   score: number;
+  /** Earned and not yet banked: App empties this into the save on each death. */
   feathers: number;
 
   y: number; vy: number; rot: number; dist: number;
@@ -73,7 +74,6 @@ export interface Sim {
 
   respawnUsed: boolean;
   tutRespawns: number;
-  swUsed: boolean; swOffer: boolean; sessionDeaths: number;
   deathCause: DeathCause;
   countdown: number;
   assist: number;
@@ -159,13 +159,6 @@ export interface SimOptions {
   tutorial?: boolean;
   atmos?: 0 | 1 | 2;
   assist?: number;
-  /**
-   * Deaths so far in this SESSION, not this run. Game.gd kept it on the Game
-   * node, which outlived a run, so the second wind was offered from your
-   * second death of the sitting onwards. A fresh Sim per run resets it to
-   * zero, and the offer would then almost never appear.
-   */
-  sessionDeaths?: number;
   now?: number;
 }
 
@@ -187,7 +180,6 @@ export function createSim(o: SimOptions): Sim {
     palFrom: 0, palTo: 0, palT: 1,
     respawnUsed: false,
     tutRespawns: o.tutorial ? 1 : 0,
-    swUsed: false, swOffer: false, sessionDeaths: o.sessionDeaths ?? 0,
     deathCause: 'gate',
     countdown: 0,
     assist: o.assist ?? 0,
@@ -204,6 +196,32 @@ export function createSim(o: SimOptions): Sim {
 }
 
 // ------------------------------------------------------------------ spawn
+/** Vertical room a dove needs to hold a line: its hitbox plus the bob of a flap. */
+const FLAP_ROOM = 120;
+const flyRoom = (s: Sim) => doveH() * s.m.hit + FLAP_ROOM;
+
+/**
+ * Whether a hazard leaves a way past, above it or below it, through whichever
+ * openings the dove will be inside when the two meet. Air hazards outrun the
+ * world, so that is not the gate they were spawned beside.
+ */
+function leavesRoom(s: Sim, z: Hazard): boolean {
+  const doveX = VW * 0.26;
+  const reach = (doveW() * s.m.hit) / 2;
+  const travelled = (z.x - doveX) / (1 + z.vx);
+  let hi = 0;
+  let lo = VH * GROUND;
+  for (const g of s.gates) {
+    const x = g.x - travelled;
+    if (x > doveX + reach + z.w || x + gateW() < doveX - reach) continue;
+    hi = Math.max(hi, g.base);
+    lo = Math.min(lo, g.base + g.gap);
+  }
+  const y = z.k === 'g' ? VH * GROUND - z.h : (z.y0 ?? 0);
+  const half = z.k === 'g' ? 0 : z.h / 2 + (z.amp ?? 0);
+  return y - half - hi >= flyRoom(s) || (z.k === 'a' && lo - (y + half) >= flyRoom(s));
+}
+
 export function spawn(s: Sim, atX: number): void {
   const r = rampForSim(s);
   const g = curGap(s);
@@ -223,9 +241,19 @@ export function spawn(s: Sim, atX: number): void {
     top = clamp(top, s.lastTop - md, s.lastTop + md);
     top = clamp(top, lo0, hi0);
   }
+  const drift = r.drift ? VH * s.rng.rangeF(0.022, 0.048) : 0;
+
+  // The dove is wider than the space between two gates, so it is always inside
+  // one opening before it has left the last: consecutive openings must overlap
+  // by more than a dove. Without this, 28% of late gates on pro and 14% on hard
+  // had no line through them at any skill.
+  const prev = s.gates[s.gates.length - 1];
+  if (s.lastTop !== null && prev) {
+    const reach = g - flyRoom(s) - (drift + prev.drift) * 0.5;
+    top = clamp(top, s.lastTop - reach, s.lastTop + reach);
+  }
   s.lastTop = top;
 
-  const drift = r.drift ? VH * s.rng.rangeF(0.022, 0.048) : 0;
   s.gates.push({
     x: atX, top, base: top, gap: g, passed: false,
     drift, ph: s.rng.rangeF(0, TAU),
@@ -240,19 +268,18 @@ export function spawn(s: Sim, atX: number): void {
   // Never stack a ground hazard under a low gate — that is unfair, not hard.
   if (pick === 'g' && top + g > VH * 0.62) pick = r.air ? 'a' : '';
 
-  if (pick === 'g') {
-    s.hz.push({
+  if (!pick) return;
+  const z: Hazard = pick === 'g'
+    ? {
       k: 'g', x: atX - s.m.gsp * 0.5, y: 0,
       w: Math.max(16, VW * 0.085), h: VH * s.rng.rangeF(0.06, 0.145), vx: 0,
-    });
-  } else if (pick === 'a') {
-    const y0 = VH * s.rng.rangeF(0.13, 0.33);
-    s.hz.push({
+    }
+    : {
       k: 'a', x: atX - s.m.gsp * 0.5, y: VH * 0.2,
       w: Math.max(14, VW * 0.07), h: Math.max(10, VW * 0.048),
-      y0, amp: VH * 0.045, ph: s.rng.rangeF(0, TAU), vx: 0.28,
-    });
-  }
+      y0: VH * s.rng.rangeF(0.13, 0.33), amp: VH * 0.045, ph: s.rng.rangeF(0, TAU), vx: 0.28,
+    };
+  if (leavesRoom(s, z)) s.hz.push(z);
 }
 
 // ------------------------------------------------------------- particles
@@ -417,6 +444,9 @@ export function hitbox(s: Sim) {
   return { x: VW * 0.26 - bw * 0.5, y: s.y - bh * 0.5, w: bw, h: bh };
 }
 
+/** Clearance, in design pixels, that counts as a close shave. */
+const CLOSE_PX = 45;
+
 const overlaps = (
   a: { x: number; y: number; w: number; h: number },
   b: { x: number; y: number; w: number; h: number },
@@ -438,6 +468,12 @@ function collide(s: Sim, nowMs: number): void {
       s.score += 1;
       s.feathers += 1;
       s.events.push('gate');
+      // Threading it close pays a second feather. Never a point: the board
+      // measures distance, and the server prices a score by time flown.
+      if (Math.min(b.y - g.top, g.top + g.gap - b.y - b.h) < CLOSE_PX) {
+        s.feathers += 1;
+        s.events.push('close');
+      }
       const ci = chapterIndex(s.score);
       if (ci !== s.palTo) {
         s.palFrom = s.palTo;
@@ -475,10 +511,7 @@ export function die(s: Sim, nowMs: number): void {
   s.phase = 'dead';
   s.diedAt = nowMs;
   s.flash = 1;
-  s.sessionDeaths += 1;
   s.events.push('death');
-  s.swOffer = !s.swUsed && s.score >= SW_MIN_SCORE && s.sessionDeaths >= SW_MIN_SESSION_DEATHS;
-  if (s.tutorial) s.swOffer = false;
 }
 
 // -------------------------------------------------------------- continuing
@@ -499,12 +532,6 @@ export function continueRun(s: Sim): void {
   s.countdown = SW_COUNTDOWN_S;
   s.respawnUsed = true;
   s.events.push('continue');
-}
-
-export function secondWind(s: Sim): void {
-  s.swUsed = true;
-  s.swOffer = false;
-  continueRun(s);
 }
 
 /**

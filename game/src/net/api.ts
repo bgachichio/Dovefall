@@ -9,6 +9,7 @@
 //      compared, not where they are kept.
 
 import { load, save } from '../store.ts';
+import { todayKey } from '../engine/rng.ts';
 
 /**
  * Set at build time. Empty means the game runs entirely offline, which is a
@@ -34,11 +35,7 @@ export const API_BASE = resolveBase();
  * The link a player sends to a friend.
  *
  * It defaults to the address this copy of the game is being served from, which
- * is the only value that cannot be wrong: on workers.dev today it shares a
- * workers.dev link, and the moment the game answers on gachichio.org it shares
- * that instead, with nothing to rebuild. It was a constant pointing at
- * gachichio.org/dovefallgame — a 404 for everyone the game was shared with,
- * for as long as the DNS move had not happened.
+ * is the only value that cannot be wrong.
  *
  * VITE_SHARE_URL still wins, for the case where the canonical address and the
  * serving address are genuinely different.
@@ -87,8 +84,37 @@ const asMe = (p: WirePlayer, streaks?: Streaks): Me => ({
 
 export const online = () => API_BASE !== '';
 
-async function call<T>(path: string, init: RequestInit = {}, timeoutMs = 6000): Promise<T> {
+/** Routes that work with no session. Everything else signs in first. */
+const PUBLIC = /^\/v1\/(auth|board|recovery\/claim)/;
+
+let signingIn: Promise<unknown> | null = null;
+/** One sign-in at a time: two at once would create two players for one phone. */
+const ensureSession = () =>
+  (signingIn ??= signInGuest().finally(() => { signingIn = null; }));
+
+/**
+ * One request, with a session behind it.
+ *
+ * A session lasts 90 days and nothing renewed it, so a player who came back in
+ * the fourth month looked offline forever: no board, no streak, no hearts. An
+ * expired one now signs in again by device id, which returns the same player.
+ * A session ended on purpose from another phone is a different error code and
+ * stays ended.
+ */
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!online()) throw new Error('offline');
+  if (PUBLIC.test(path)) return request<T>(path, init);
+  if (!load().token) await ensureSession();
+  try {
+    return await request<T>(path, init);
+  } catch (e) {
+    if ((e as { body?: { error?: string } }).body?.error !== 'unauthenticated') throw e;
+    await ensureSession();
+    return request<T>(path, init);
+  }
+}
+
+async function request<T>(path: string, init: RequestInit, timeoutMs = 6000): Promise<T> {
   const ctl = new AbortController();
   const timer = setTimeout(() => ctl.abort(), timeoutMs);
   try {
@@ -129,9 +155,12 @@ export async function signInGuest(name?: string): Promise<Me & { token: string }
 }
 
 export async function me(): Promise<Me> {
-  const r = await call<{ player: WirePlayer; streaks?: Streaks }>('/v1/me');
+  const r = await call<{ player: WirePlayer; streaks?: Streaks; bests?: { mode: string; score: number }[] }>('/v1/me');
   const m = asMe(r.player, r.streaks);
-  save({ name: m.name, tag: m.tag, respawns: m.respawns });
+  save({
+    name: m.name, tag: m.tag, respawns: m.respawns,
+    ...(Array.isArray(r.bests) ? { ranked: Object.fromEntries(r.bests.map((b) => [b.mode, b.score])) } : {}),
+  });
   return m;
 }
 
@@ -159,6 +188,7 @@ export interface RunResult {
   accepted: boolean;
   personal_best?: boolean;
   daily_best?: boolean;
+  top_ten?: boolean;
   streaks?: Streaks;
   reason?: string;
   message?: string;
@@ -172,15 +202,53 @@ export interface RunSubmission {
   is_daily: boolean;
   flap_ticks: string;
   playfield_h: number;
-  second_wind_used: boolean;
   respawn_used: boolean;
   assist_active: boolean;
   build: string;
 }
 
-/** Fire and forget. The local best is already written; this is the board. */
-export const submitRun = (run: RunSubmission) =>
-  call<RunResult>('/v1/runs', { method: 'POST', body: JSON.stringify(run) });
+async function postRun(run: RunSubmission): Promise<RunResult> {
+  const r = await call<RunResult>('/v1/runs', { method: 'POST', body: JSON.stringify(run) });
+  if (r.personal_best) save({ ranked: { ...load().ranked, [run.mode]: run.score } });
+  return r;
+}
+
+/** The server answered, and the answer was about the run rather than itself. */
+const refused = (e: unknown) => {
+  const status = (e as { status?: number }).status ?? 0;
+  return status >= 400 && status < 500 && status !== 429;
+};
+
+/**
+ * Fire and forget, but not forgotten: a run that meets a dead connection waits
+ * on the phone and goes up with the next one that gets through.
+ */
+export async function submitRun(run: RunSubmission): Promise<RunResult> {
+  try {
+    const r = await postRun(run);
+    void flushRuns();
+    return r;
+  } catch (e) {
+    const { pending } = load();
+    if (!refused(e) && !run.respawn_used && run.score > (pending[run.mode]?.run.score ?? 0)) {
+      save({ pending: { ...pending, [run.mode]: { day: todayKey(), run } } });
+    }
+    throw e;
+  }
+}
+
+export async function flushRuns(): Promise<void> {
+  for (const [mode, { day, run }] of Object.entries(load().pending)) {
+    try {
+      // Yesterday's daily course is closed, but the flight still counts.
+      await postRun({ ...run, is_daily: run.is_daily && day === todayKey() });
+    } catch (e) {
+      if (!refused(e)) return;
+    }
+    const { [mode]: _sent, ...rest } = load().pending;
+    save({ pending: rest });
+  }
+}
 
 export interface RespawnInfo {
   respawns: number;

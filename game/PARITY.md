@@ -14,11 +14,9 @@ job is to keep it fixed.
 
 ## 1 · The simulation — unchanged, and mechanically so
 
-The numbers are not retyped. `tools/port-constants.mjs` transforms the GDScript
-constant blocks into TypeScript, so `MODES`, `BANDS`, `RAMP`, `CHAPTERS`,
+The numbers were ported by a script, not retyped, so `MODES`, `BANDS`, `RAMP`, `CHAPTERS`,
 `SKINS` and every pixel map are the same literals the Android build was tuned
-with. A one-digit transcription error is not possible here because there is no
-transcription.
+with. The web game has been retuned since; `test/retune.test.mjs` records how.
 
 | Behaviour | Godot | Web | |
 |---|---|---|---|
@@ -87,6 +85,8 @@ does not skip the score you have not finished reading. The port had no guard.
 Fixed: `canRestart()`, and the death panel's buttons are inert for 320 ms.
 
 ### 2.5 The second wind was never offered
+
+*Removed since. It cost a heart like any other continue, so it changed nothing.*
 
 `session_deaths` lived on Godot's `Game` node, which outlives a run, so the
 offer appeared from your second death of a sitting. A fresh `Sim` per run reset
