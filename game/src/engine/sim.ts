@@ -81,7 +81,6 @@ export interface Sim {
 
   flapQueued: boolean;
   flapTicks: number[];
-  startedAt: number;
   diedAt: number;
   /** Set for one tick when something happened worth a sound or a buzz. */
   events: string[];
@@ -185,7 +184,7 @@ export function createSim(o: SimOptions): Sim {
     assist: o.assist ?? 0,
     atmos: o.atmos ?? 2,
     flapQueued: false, flapTicks: [],
-    startedAt: 0, diedAt: 0,
+    diedAt: 0,
     events: [],
   };
   initParticles(s);
@@ -328,11 +327,10 @@ function stepParticles(s: Sim, dt: number, spd: number): void {
  * cleared at the top of step(), so the sound is thrown away before anyone can
  * play it.
  */
-export function queueFlap(s: Sim, nowMs: number): boolean {
+export function queueFlap(s: Sim): boolean {
   if (s.countdown > 0) return false;
   if (s.phase === 'ready') {
     s.phase = 'play';
-    s.startedAt = nowMs;
   }
   if (s.phase !== 'play') return false;
   s.flapQueued = true;

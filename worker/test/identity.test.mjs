@@ -101,17 +101,44 @@ test('a code moves the account to a new device, with its scores', async () => {
   assert.equal(me.json.bests[0].score, 42, 'scores travel with the account');
 });
 
-test('claiming signs the old device out — the point of doing it after a theft', async () => {
+test('claiming leaves the old phone signed in, and one tap signs it out after a theft', async () => {
   const env = makeEnv();
   const old = await guest(env, DEV_A);
   const { json: issued } = await call(worker, env, 'POST', '/v1/recovery/issue', { token: old.token });
-  await call(worker, env, 'POST', '/v1/recovery/claim', {
+  const { json: mine } = await call(worker, env, 'POST', '/v1/recovery/claim', {
     body: { code: issued.code, device_id: DEV_B },
   });
+  assert.equal((await call(worker, env, 'GET', '/v1/me', { token: old.token })).status, 200);
 
-  const stale = await call(worker, env, 'GET', '/v1/me', { token: old.token });
-  assert.equal(stale.status, 401);
-  assert.equal(stale.json.error, 'session_superseded');
+  await call(worker, env, 'DELETE', '/v1/devices', { token: mine.token, device: DEV_B });
+  assert.equal((await call(worker, env, 'GET', '/v1/me', { token: old.token })).status, 401);
+  const thief = await guest(env, DEV_A);
+  assert.notEqual(thief.player.id, old.player.id, 'the signed-out phone cannot sign itself back in');
+});
+
+test('hearts paid for on the new phone come along to the restored account', async () => {
+  const env = makeEnv();
+  const old = await guest(env, DEV_A);
+  const { json: issued } = await call(worker, env, 'POST', '/v1/recovery/issue', { token: old.token });
+  const fresh = await guest(env, DEV_B);
+  env.DB._raw.prepare("UPDATE players SET respawns = 3, pay_code = 'K7M2QX9F' WHERE id = ?").run(fresh.player.id);
+  const r = await call(worker, env, 'POST', '/v1/recovery/claim', { body: { code: issued.code, device_id: DEV_B } });
+  assert.equal(r.json.player.respawns, 3);
+  assert.equal(env.DB._raw.prepare('SELECT SUM(respawns) AS n FROM players').get().n, 3);
+  assert.equal(env.DB._raw.prepare('SELECT COUNT(*) AS n FROM players').get().n, 2, 'a guest awaiting a payment is kept');
+});
+
+test('a claim that fails half way leaves the code working', async () => {
+  const env = makeEnv();
+  const old = await guest(env, DEV_A);
+  const { json: issued } = await call(worker, env, 'POST', '/v1/recovery/issue', { token: old.token });
+  const body = { code: issued.code, device_id: DEV_B };
+  const broken = { ...env, DB: { ...env.DB, prepare: (q) => {
+    if (/INSERT INTO devices/.test(q)) throw new Error('D1 unavailable');
+    return env.DB.prepare(q);
+  } } };
+  assert.equal((await call(worker, broken, 'POST', '/v1/recovery/claim', { body })).status, 500);
+  assert.equal((await call(worker, env, 'POST', '/v1/recovery/claim', { body })).status, 200);
 });
 
 test('a code works only once', async () => {

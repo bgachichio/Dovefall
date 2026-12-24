@@ -3,7 +3,7 @@
 // nine files buys nothing but imports.
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Choice, Code, Field, Link, Note, Screen, Section, Spinner, Stack, t } from './kit.tsx';
+import { Button, Choice, Code, Field, Link, Note, Screen, Section, Spinner, Stack, Status, t } from './kit.tsx';
 import * as api from '../net/api.ts';
 import { load, save, setSetting, bestFor } from '../store.ts';
 import { applyChrome } from '../chrome.ts';
@@ -66,10 +66,9 @@ const Stat = ({ label, value, accent }: { label: string; value: string; accent?:
 );
 
 // ------------------------------------------------------- name (first run)
-export function NameScreen({ onDone }: { onDone: (name: string) => void }) {
+export function NameScreen({ onDone }: { onDone: () => void }) {
   const [names, setNames] = useState<string[] | null>(null);
   const [typed, setTyped] = useState('');
-  const [busy, setBusy] = useState(false);
 
   const suggest = () => {
     setNames(null);
@@ -77,19 +76,11 @@ export function NameScreen({ onDone }: { onDone: (name: string) => void }) {
   };
   useEffect(suggest, []);
 
-  const choose = async (name: string) => {
-    setBusy(true);
-    try {
-      // /v1/auth/guest only honours the name when it CREATES the account. Come
-      // back to this screen on a phone that already has one and the name would
-      // be quietly ignored, so say it a second time when it did not take.
-      await api.signInGuest(name);
-      if (load().name !== name) await api.setName(name);
-    } catch {
-      save({ name });
-    }
-    setBusy(false);
-    onDone(name);
+  // Straight into the game. The name is safe on this phone and is sent, or sent
+  // again later, without the player waiting on a slow network for it.
+  const choose = (name: string) => {
+    void api.setName(name).catch(() => { /* kept, and retried on the next visit */ });
+    onDone();
   };
 
   return (
@@ -104,18 +95,18 @@ export function NameScreen({ onDone }: { onDone: (name: string) => void }) {
         <Stack>
           {names.length === 0 && <Note>{t('offline')}</Note>}
           {names.map((n) => (
-            <Button key={n} onClick={() => choose(n)} disabled={busy}>{n}</Button>
+            <Button key={n} onClick={() => choose(n)}>{n}</Button>
           ))}
         </Stack>
       )}
       <div className="mt-2.5">
-        <Button small onClick={suggest} disabled={busy}>{t('threemore')}</Button>
+        <Button small onClick={suggest}>{t('threemore')}</Button>
       </div>
 
       <Section>{t('orname')}</Section>
       <Stack>
         <Field value={typed} onChange={setTyped} placeholder={t('playername')} />
-        <Button primary disabled={typed.trim().length < 2 || busy} onClick={() => choose(typed.trim())}>
+        <Button primary disabled={typed.trim().length < 2} onClick={() => choose(typed.trim())}>
           {t('savename')}
         </Button>
       </Stack>
@@ -141,7 +132,10 @@ export function Leaderboard({ onBack }: { onBack: () => void }) {
     const p = kind === 'all' ? api.board(boardMode)
       : kind === 'daily' ? api.dailyBoard().then((r) => r.entries)
         : api.streakBoard();
-    p.then(setRows).catch(() => { setRows([]); setErr(t('nonet')); });
+    let current = true;
+    p.then((r) => { if (current) setRows(r); })
+      .catch(() => { if (current) { setRows([]); setErr(t('nonet')); } });
+    return () => { current = false; };
   }, [kind, boardMode]);
 
   const mine = rows?.find((r) => r.name === s.name && r.tag === s.tag);
@@ -161,7 +155,7 @@ export function Leaderboard({ onBack }: { onBack: () => void }) {
 
       {rows === null ? <Spinner /> : (
         <div className="mt-4">
-          {err && <Note>{err}</Note>}
+          {(err || rows.length === 0) && <Note>{err ?? t('noflights')}</Note>}
           {rows.map((r) => (
             <Row key={`${r.rank}-${r.tag}`} r={r} me={r.name === s.name && r.tag === s.tag} />
           ))}
@@ -309,8 +303,9 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
 
       <Section>{t('getrespawns')}</Section>
       <Note>
-        Pay {info ? `KES ${info.minKes}` : 'KES 50'} or more, and put this code
-        in the payment note — it is the only way we know the payment was yours.
+        Pay {info ? `KES ${info.minKes}` : 'KES 50'} or more and enter this code
+        there. It is the only way we know the payment was yours, so “{t('paynow')}”
+        copies it for you.
       </Note>
       <Code>{info?.payCode ?? '····  ····'}</Code>
       <div className="mt-2.5">
@@ -326,7 +321,12 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
           {info?.payUrl && (
             <Button
               primary
-              onClick={() => {
+              onClick={async () => {
+                // A payment without the code credits nobody. Never wait long for it.
+                await Promise.race([
+                  navigator.clipboard?.writeText(info.payCode).catch(() => { /* still on screen */ }),
+                  new Promise((done) => { setTimeout(done, 300); }),
+                ]);
                 // Same tab, on purpose: Paystack's own "Redirect after
                 // payment" setting is what brings the player straight back
                 // into the game afterwards (see App.tsx's consumePaidMarker).
@@ -353,7 +353,7 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
           </Button>
         </Stack>
       </div>
-      {msg && <Note>{msg}</Note>}
+      <Status>{msg}</Status>
       <Note>
         {checking
           ? 'Confirming with Paystack — this takes a few seconds.'
@@ -361,6 +361,8 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
               you straight back here, already credited. If it doesn't, tap
               “{t('ihavepaid')}” — nothing is lost in the meantime.</>}
       </Note>
+      <Note>Paid and no hearts came? Send your Paystack reference to @bgachichio on X.</Note>
+      <Link href="https://x.com/bgachichio">@bgachichio</Link>
     </Screen>
   );
 }
@@ -419,7 +421,8 @@ export function Settings({ onBack, go }: { onBack: () => void; go: (s: string) =
       <Section>{t('account')}</Section>
       <Stack>
         <Button onClick={() => go('account')}>{t('playername')} · {t('recovery')}</Button>
-        <Button onClick={() => go('respawns')}>{t('respawns')}</Button>
+        {/* A child's settings never lead to a payment page. */}
+        {s.settings.mode !== 'kids' && <Button onClick={() => go('respawns')}>{t('respawns')}</Button>}
       </Stack>
 
       <Section>{t('about')}</Section>
@@ -438,15 +441,21 @@ export function Account({ onBack }: { onBack: () => void }) {
   const [code, setCode] = useState<string | null>(null);
   const [entered, setEntered] = useState('');
   const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  /** One request at a time: two codes asked for at once leave a dead one on screen. */
+  const ask = (job: Promise<string>) => {
+    setBusy(true);
+    job.then(setMsg, () => setMsg('No connection. Try again in a moment.')).finally(() => setBusy(false));
+  };
 
   return (
     <Screen title={t('account')} onBack={onBack}>
       <Section>{t('playername')}</Section>
       <Stack>
         <Field value={name} onChange={setName} placeholder={t('playername')} />
-        <Button primary onClick={() => api.setName(name.trim())
-          .then((m) => { setName(m.name); setMsg(t('saved')); })
-          .catch(() => { save({ name: name.trim() }); setMsg('No connection — saved on this phone for now.'); })}>
+        <Button primary disabled={busy || !name.trim()} onClick={() => ask(api.setName(name.trim())
+          .then((m) => { setName(m.name); return t('saved'); })
+          .catch((e) => (api.refused(e) ? 'Pick a name people can read.' : 'Saved on this phone. It will be sent when you are back online.')))}>
           {t('savename')}
         </Button>
       </Stack>
@@ -459,7 +468,7 @@ export function Account({ onBack }: { onBack: () => void }) {
       </Note>
       {code && <Code>{code}</Code>}
       <div className="mt-2.5">
-        <Button onClick={() => api.issueRecovery().then((r) => setCode(r.code)).catch(() => setMsg('No connection.'))}>
+        <Button disabled={busy} onClick={() => ask(api.issueRecovery().then((r) => { setCode(r.code); return ''; }))}>
           {t('getcode')}
         </Button>
       </div>
@@ -467,22 +476,21 @@ export function Account({ onBack }: { onBack: () => void }) {
       <Section>New phone?</Section>
       <Stack>
         <Field value={entered} onChange={setEntered} placeholder={t('entercode')} maxLength={19} />
-        <Button onClick={() => api.claimRecovery(entered.trim())
-          .then((m) => { setName(m.name); setMsg('Restored.'); })
-          .catch(() => setMsg('That code is not one of ours — or it has already been used.'))}>
+        <Button disabled={busy || !entered.trim()} onClick={() => ask(api.claimRecovery(entered.trim())
+          .then((m) => { setName(m.name); return 'Restored. If the old phone was lost or stolen, sign it out below.'; })
+          .catch((e) => { if (api.refused(e)) return 'That code is not one of ours, or it has already been used.'; throw e; }))}>
           {t('restoreacct')}
         </Button>
       </Stack>
 
       <Section>Phones</Section>
       <Note>Two phones at a time. This signs out the other one and leaves you flying.</Note>
-      <Button onClick={() => api.signOutOthers()
-        .then((r) => setMsg(r.removed ? 'Done — this is the only phone now.' : 'Nothing to do: this is your only phone.'))
-        .catch(() => setMsg('No connection.'))}>
+      <Button disabled={busy} onClick={() => ask(api.signOutOthers()
+        .then((r) => (r.removed ? 'Done — this is the only phone now.' : 'Nothing to do: this is your only phone.')))}>
         Sign out my other phone
       </Button>
 
-      {msg && <Note>{msg}</Note>}
+      <Status>{msg}</Status>
     </Screen>
   );
 }
@@ -519,7 +527,7 @@ export function Wardrobe({ onBack }: { onBack: () => void }) {
             >
               <span className="h-6 w-9 rounded-sm" style={{ background: k.W, boxShadow: `inset 0 -6px 0 ${k.G}` }} />
               <span className="flex-1">{k.name}</span>
-              <span className="text-sm text-dim">
+              <span className={`text-sm ${worn ? '' : 'text-dim'}`}>
                 {worn ? t('owned') : owned ? t('wear') : `${k.cost} ✦`}
               </span>
             </button>

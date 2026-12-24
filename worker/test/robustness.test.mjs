@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import worker from '../src/index.js';
+import { cleanName } from '../src/auth.js';
+import { measure } from '../src/maintenance.js';
+import * as store from '../src/store.js';
 import { makeEnv, call } from './harness.mjs';
 import { todayKey, dailySeed, seedCode } from '../src/rng.js';
 
@@ -69,8 +72,8 @@ test('recovering an account never deletes hearts someone paid for', async () => 
   await pay(env, payCode, 'ref-2');
 
   await call(worker, env, 'POST', '/v1/recovery/claim', { body: { code, device_id: uuid(2) } });
-  const left = env.DB._raw.prepare('SELECT respawns FROM players WHERE id = ?').get(other.id);
-  assert.equal(left?.respawns, 3);
+  const left = env.DB._raw.prepare('SELECT respawns FROM players WHERE id = ?').get(owner.id);
+  assert.equal(left?.respawns, 3, 'they follow the player');
 });
 
 test('the daily board holds one difficulty, so everyone flew the same course', async () => {
@@ -82,24 +85,25 @@ test('the daily board holds one difficulty, so everyone flew the same course', a
   assert.equal((await call(worker, env, 'GET', '/v1/board/daily')).json.entries.length, 0);
 });
 
-test('a daily flight that crosses midnight UTC counts for the day it began', async () => {
+test('a daily flight that crosses midnight UTC counts for the day it began', async (t) => {
+  const at = (iso) => t.mock.timers.setTime(Date.parse(iso));
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-24T00:05:00Z') });
   const env = makeEnv();
   const p = await guest(env, 1);
-  const secondsToday = Math.floor(Date.now() / 1000) % 86400;
-  const yesterday = dayKey(-1);
-  const seed = seedCode(dailySeed(yesterday));
+  const flown = (day, o) => submit(env, p.token, { is_daily: true, seed: seedCode(dailySeed(day)), ...o });
 
-  // Long enough to have begun yesterday, whatever the clock says now.
-  const spans = await submit(env, p.token, { is_daily: true, seed, duration_ms: (secondsToday + 60) * 1000 });
-  assert.equal(spans.json.daily_best, true);
-  const board = (await call(worker, env, 'GET', `/v1/board/daily?day=${yesterday}`)).json.entries;
+  assert.equal((await flown('2026-12-23')).json.daily_best, true);
+  const board = (await call(worker, env, 'GET', '/v1/board/daily?day=2026-12-23')).json.entries;
   assert.equal(board.length, 1);
 
   // Anything older is a practice run on a course that has been studied.
-  const old = await submit(env, p.token, {
-    is_daily: true, seed: seedCode(dailySeed(dayKey(-3))), duration_ms: (secondsToday + 60) * 1000,
-  });
-  assert.equal(old.json.reason, 'wrong_daily_seed');
+  assert.equal((await flown('2026-12-21')).json.reason, 'wrong_daily_seed');
+
+  // And claiming a flight of nine hours does not reopen a board that has closed.
+  at('2026-12-24T08:30:00Z');
+  for (const duration_ms of [9.4 * 3600e3, 9e15]) {
+    assert.equal((await flown('2026-12-23', { score: 60, duration_ms })).json.reason, 'wrong_daily_seed');
+  }
 });
 
 test('a lapsed streak is not shown as a live one', async () => {
@@ -140,4 +144,59 @@ test('erasure leaves nothing that names the player', async () => {
   for (const t of ['bests', 'daily', 'saves', 'devices', 'rejects']) {
     assert.equal(env.DB._raw.prepare(`SELECT COUNT(*) n FROM ${t} WHERE player_id = ?`).get(p.id).n, 0, t);
   }
+});
+
+test('a payment code, once assigned, is never replaced', async () => {
+  // Two first visits at once: both saw no code, and both now write one.
+  const env = makeEnv();
+  const { id } = await guest(env, 1);
+  const first = await store.setPayCode(env.DB, id, 'AAAAAAAA');
+  const second = await store.setPayCode(env.DB, id, 'BBBBBBBB');
+  assert.deepEqual([first, second], ['AAAAAAAA', 'AAAAAAAA'], 'money sent with the first code would credit nobody');
+});
+
+test('one phone signing in twice at once is one player', async () => {
+  const env = makeEnv();
+  const device_id = uuid(1);
+  const both = await Promise.all([1, 2].map(() => call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id } })));
+  assert.equal(both[0].json.player.id, both[1].json.player.id);
+  assert.equal(env.DB._raw.prepare('SELECT COUNT(*) AS n FROM players').get().n, 1);
+});
+
+test('a flood of new accounts is refused, and pauses only new accounts', async () => {
+  const used = {};
+  const env = makeEnv({
+    LIMITER: { limit: async ({ key, delta }) => { const n = used[key] ?? 0; if (n >= 30) return { success: false }; used[key] = n + delta; return { success: true }; } },
+  });
+  const p = await guest(env, 1);
+  const flood = [];
+  for (let i = 2; i < 40; i++) flood.push((await call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id: uuid(i) } })).status);
+  assert.equal(flood.filter((s) => s === 200).length, 9);
+  assert.equal((await submit(env, p.token)).json.accepted, true);
+  assert.equal((await call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id: uuid(1) } })).status, 200, 'a known phone');
+});
+
+test('the budget guard sees a flood of accounts before the day is spent', async () => {
+  const env = makeEnv();
+  const now = Date.parse('2026-12-24T12:00:00Z') / 1000;
+  const ins = env.DB._raw.prepare('INSERT INTO players (id, name, created_at, last_seen_at) VALUES (?, ?, ?, ?)');
+  for (let i = 0; i < 5100; i++) ins.run(`p${i}`, 'x', now - 60, now);
+  assert.equal((await measure(env.DB, now)).shed, 1, '5,100 accounts by noon is 81,600 writes by midnight');
+  assert.equal((await call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id: uuid(1) } })).status, 200, 'a forecast alone never turns a newcomer away');
+  for (let i = 0; i < 5000; i++) ins.run(`q${i}`, 'x', now - 60, now);
+  assert.equal((await measure(env.DB, now)).shed, 2);
+});
+
+test('no request a stranger can repeat reads the whole player table', () => {
+  const { DB } = makeEnv();
+  const plan = (sql) => DB._raw.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map((r) => r.detail).join('; ');
+  assert.match(plan("SELECT 1 FROM players WHERE name = 'x' LIMIT 1"), /USING COVERING INDEX players_name/);
+  const streaks = plan('SELECT name FROM players WHERE banned = 0 AND daily_best > 0 ORDER BY daily_best DESC, created_at ASC LIMIT 1');
+  assert.match(streaks, /players_streak_board/);
+  assert.doesNotMatch(streaks, /TEMP B-TREE/);
+});
+
+test('a name that draws nothing is not a name', () => {
+  for (const blank of ['\u3164', '\u2800\u2800', '\u115F', ' \u200B ']) assert.equal(cleanName(blank, ''), '');
+  assert.equal(cleanName('a'.repeat(23) + '\u{1F54A}\u{1F54A}'), 'a'.repeat(23) + '\u{1F54A}', 'an emoji is not cut in half');
 });

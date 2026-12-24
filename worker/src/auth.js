@@ -123,7 +123,7 @@ export async function verifyGoogleIdToken(idToken, env) {
   } catch {
     throw new HttpError(400, 'bad_id_token', 'Malformed identity token.');
   }
-  if (header.alg !== 'RS256') {
+  if (header?.alg !== 'RS256' || !claims) {
     throw new HttpError(400, 'bad_id_token', 'Unexpected token algorithm.');
   }
 
@@ -174,8 +174,10 @@ export async function verifyGoogleIdToken(idToken, env) {
 /** Display names are shown to other players, so they are bounded and stripped. */
 export function cleanName(raw, fallback = 'Dove') {
   if (typeof raw !== 'string') return fallback;
-  const s = raw.replace(/[\p{C}]/gu, '').trim().slice(0, 24);
-  return s.length >= 1 ? s : fallback;
+  // \p{C} is control and formatting. The rest are letters and symbols that draw
+  // nothing, which would put an empty row on the board.
+  const s = raw.replace(/[\p{C}\u115F\u1160\u2800\u3164\uFFA0]/gu, '').trim();
+  return [...s].slice(0, 24).join('').trim() || fallback;
 }
 
 

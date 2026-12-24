@@ -32,8 +32,10 @@ export interface Save {
   /** What the leaderboard holds for this player. `bests` can be higher: it
    *  counts continued flights, which never rank. */
   ranked: Record<string, number>;
-  /** Best unsent run per mode, waiting for a connection. */
+  /** Best unsent run per board, waiting for a connection. */
   pending: Record<string, { day: string; run: RunSubmission }>;
+  /** The name was chosen here and the server has not heard it yet. */
+  nameUnsent: boolean;
   feathers: number;
   owned: string[];
   tutorialDone: boolean;
@@ -53,6 +55,7 @@ const DEFAULTS: Save = {
   bests: {},
   ranked: {},
   pending: {},
+  nameUnsent: false,
   feathers: 0,
   owned: ['dove'],
   tutorialDone: false,
@@ -81,6 +84,10 @@ function newInstallId(): string {
 }
 
 let cached: Save | null = null;
+// Another tab wrote. Re-read before the next save, or this one's old copy wins.
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => { if (e.key === KEY) cached = null; });
+}
 
 export function load(): Save {
   if (cached) return cached;
@@ -89,7 +96,9 @@ export function load(): Save {
   let s: Save = { ...DEFAULTS, settings: { ...DEFAULTS.settings } };
   if (raw) {
     try {
-      const p = JSON.parse(raw) as Partial<Save>;
+      const p = Object.fromEntries(
+        Object.entries(JSON.parse(raw)).filter(([, v]) => v != null),
+      ) as Partial<Save>;
       s = { ...s, ...p, settings: { ...s.settings, ...(p.settings ?? {}) } };
     } catch { /* corrupt: start clean rather than refuse to boot */ }
   }

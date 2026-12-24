@@ -30,7 +30,7 @@ function resolveBase(): string {
   return override ? override.replace(/\/$/, '') : built;
 }
 
-export const API_BASE = resolveBase();
+const API_BASE = resolveBase();
 /**
  * The link a player sends to a friend.
  *
@@ -95,11 +95,9 @@ const ensureSession = () =>
 /**
  * One request, with a session behind it.
  *
- * A session lasts 90 days and nothing renewed it, so a player who came back in
- * the fourth month looked offline forever: no board, no streak, no hearts. An
- * expired one now signs in again by device id, which returns the same player.
- * A session ended on purpose from another phone is a different error code and
- * stays ended.
+ * Sessions end: after 90 days, or when another phone signs this one out. Signing
+ * in again by device id returns the same player while this phone still belongs to
+ * the account, and a fresh one when it does not. Either way the game goes on.
  */
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!online()) throw new Error('offline');
@@ -108,7 +106,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     return await request<T>(path, init);
   } catch (e) {
-    if ((e as { body?: { error?: string } }).body?.error !== 'unauthenticated') throw e;
+    if ((e as { status?: number }).status !== 401) throw e;
     await ensureSession();
     return request<T>(path, init);
   }
@@ -141,39 +139,60 @@ async function request<T>(path: string, init: RequestInit, timeoutMs = 6000): Pr
   }
 }
 
+/** Keep who the server says we are, except a name it has not been told yet. */
+function remember(m: Me, token = load().token): void {
+  const s = load();
+  save({
+    token, tag: m.tag, respawns: m.respawns,
+    ...(s.nameUnsent ? {} : { name: m.name }),
+    ...(s.tag && s.tag !== m.tag ? { ranked: {} } : {}),
+  });
+}
+
 /** A guest account: a chosen name, a derived tag, and a token held on this
  *  device. No email address is ever asked for. */
-export async function signInGuest(name?: string): Promise<Me & { token: string }> {
+async function signInGuest(): Promise<Me & { token: string }> {
   const s = load();
   const r = await call<{ token: string; player: WirePlayer }>('/v1/auth/guest', {
     method: 'POST',
-    body: JSON.stringify({ device_id: s.installId, name: name || s.name || undefined }),
+    body: JSON.stringify({ device_id: s.installId, name: s.name || undefined }),
   });
   const me = asMe(r.player);
-  save({ token: r.token, name: me.name, tag: me.tag, respawns: me.respawns });
+  remember(me, r.token);
   return { ...me, token: r.token };
 }
 
 export async function me(): Promise<Me> {
   const r = await call<{ player: WirePlayer; streaks?: Streaks; bests?: { mode: string; score: number }[] }>('/v1/me');
   const m = asMe(r.player, r.streaks);
-  save({
-    name: m.name, tag: m.tag, respawns: m.respawns,
-    ...(Array.isArray(r.bests) ? { ranked: Object.fromEntries(r.bests.map((b) => [b.mode, b.score])) } : {}),
-  });
+  remember(m);
+  if (Array.isArray(r.bests)) {
+    const ranked = Object.fromEntries(r.bests.map((b) => [b.mode, b.score]));
+    const bests = { ...load().bests };
+    for (const [mode, score] of Object.entries(ranked)) bests[mode] = Math.max(bests[mode] ?? 0, score);
+    save({ ranked, bests });
+  }
+  if (load().nameUnsent) void setName(load().name).catch(() => { /* next time */ });
   return m;
 }
 
 export const suggestNames = () =>
   call<{ suggestions: string[] }>('/v1/names/suggest').then((r) => r.suggestions ?? []);
 
-export const setName = (name: string) =>
-  call<{ player: WirePlayer }>('/v1/me/name', { method: 'PUT', body: JSON.stringify({ name }) })
-    .then((r) => {
-      const m = asMe(r.player);
-      save({ name: m.name, tag: m.tag });
-      return m;
-    });
+/** Saved here first, then sent; `me()` sends it again if this did not get through. */
+export async function setName(name: string): Promise<Me> {
+  const before = load().name;
+  save({ name, nameUnsent: true });
+  try {
+    const m = asMe((await call<{ player: WirePlayer }>('/v1/me/name', { method: 'PUT', body: JSON.stringify({ name }) })).player);
+    save({ nameUnsent: false });
+    remember(m);
+    return m;
+  } catch (e) {
+    if (refused(e)) save({ name: before, nameUnsent: false });
+    throw e;
+  }
+}
 
 export const board = (mode: string, limit = 25) =>
   call<{ entries: BoardEntry[] }>(`/v1/board/${mode}?limit=${limit}`).then((r) => r.entries);
@@ -208,15 +227,20 @@ export interface RunSubmission {
 }
 
 async function postRun(run: RunSubmission): Promise<RunResult> {
-  const r = await call<RunResult>('/v1/runs', { method: 'POST', body: JSON.stringify(run) });
+  const r = await call<RunResult>('/v1/runs', { method: 'POST', body: JSON.stringify(run) }).catch((e) => {
+    // The day's course closed before this landed. The flight still counts.
+    if (run.is_daily && e.body?.reason === 'wrong_daily_seed') return null;
+    throw e;
+  });
+  if (!r) return postRun({ ...run, is_daily: false });
   if (r.personal_best) save({ ranked: { ...load().ranked, [run.mode]: run.score } });
   return r;
 }
 
-/** The server answered, and the answer was about the run rather than itself. */
-const refused = (e: unknown) => {
+/** The server answered, and the answer was about the request rather than itself. */
+export const refused = (e: unknown) => {
   const status = (e as { status?: number }).status ?? 0;
-  return status >= 400 && status < 500 && status !== 429;
+  return status >= 400 && status < 500 && status !== 401 && status !== 429;
 };
 
 /**
@@ -230,23 +254,25 @@ export async function submitRun(run: RunSubmission): Promise<RunResult> {
     return r;
   } catch (e) {
     const { pending } = load();
-    if (!refused(e) && !run.respawn_used && run.score > (pending[run.mode]?.run.score ?? 0)) {
-      save({ pending: { ...pending, [run.mode]: { day: todayKey(), run } } });
+    const slot = run.is_daily ? `daily:${todayKey()}` : run.mode;
+    if (!refused(e) && !run.respawn_used && run.score > (pending[slot]?.run.score ?? 0)) {
+      save({ pending: { ...pending, [slot]: { day: todayKey(), run } } });
     }
     throw e;
   }
 }
 
 export async function flushRuns(): Promise<void> {
-  for (const [mode, { day, run }] of Object.entries(load().pending)) {
+  for (const [slot, { day, run }] of Object.entries(load().pending)) {
     try {
       // Yesterday's daily course is closed, but the flight still counts.
       await postRun({ ...run, is_daily: run.is_daily && day === todayKey() });
     } catch (e) {
       if (!refused(e)) return;
     }
-    const { [mode]: _sent, ...rest } = load().pending;
-    save({ pending: rest });
+    const { [slot]: sent, ...rest } = load().pending;
+    // A better flight may have been queued here while this one was on its way.
+    if (sent?.run.score === run.score && sent.run.seed === run.seed) save({ pending: rest });
   }
 }
 
@@ -282,17 +308,32 @@ export const spendRespawn = () =>
     });
 
 export const issueRecovery = () => call<{ code: string }>('/v1/recovery/issue', { method: 'POST' });
-export const claimRecovery = (code: string) =>
-  call<{ token: string; player: WirePlayer }>('/v1/recovery/claim', {
-    method: 'POST',
-    body: JSON.stringify({ code, device_id: load().installId }),
-  }).then((r) => {
-    const m = asMe(r.player);
-    save({ token: r.token, name: m.name, tag: m.tag, respawns: m.respawns });
-    return m;
-  });
 
-export const devices = () => call<{ devices: { device_id: string; last_seen: number }[] }>('/v1/devices');
+/**
+ * Move this phone onto the account a code belongs to. If an earlier try worked
+ * and only its reply was lost, the code now reads as used, but this phone is
+ * already in: signing in again finds that out.
+ */
+export async function claimRecovery(code: string): Promise<Me> {
+  if (load().tag) await call('/v1/me'); // be sure which account this phone is on now
+  const { tag } = load();
+  try {
+    const r = await call<{ token: string; player: WirePlayer }>('/v1/recovery/claim', {
+      method: 'POST',
+      body: JSON.stringify({ code, device_id: load().installId }),
+    });
+    save({ nameUnsent: false });
+    remember(asMe(r.player), r.token);
+  } catch (e) {
+    if (!refused(e)) throw e;
+    const { name, nameUnsent } = load();
+    save({ nameUnsent: false });
+    await ensureSession();
+    if (!tag || load().tag === tag) { save({ name, nameUnsent }); throw e; }
+  }
+  return me();
+}
+
 /** The Worker signs out every device by bumping the account epoch, then hands
  *  back a token minted at the new one — so this phone stays in and the others
  *  do not. Without storing it, the caller signs ITSELF out. */

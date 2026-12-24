@@ -74,7 +74,7 @@ export function report(row) {
   const pct = (v, l) => Math.round(utilisation(v, l) * 1000) / 10;
   return {
     day: row?.day ?? null,
-    shedding: Number(row?.shed) === 1,
+    shedding: Number(row?.shed) >= 1,
     threshold_pct: SHED_AT * 100,
     d1_rows_written: { projected: writes, limit: LIMITS.d1_rows_written, pct: pct(writes, LIMITS.d1_rows_written) },
     d1_rows_read: { projected: reads, limit: LIMITS.d1_rows_read, pct: pct(reads, LIMITS.d1_rows_read) },

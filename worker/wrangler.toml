@@ -48,6 +48,16 @@ PAYSTACK_LINK = "https://paystack.shop/pay/dovefall"
 # but grants nothing.
 RESPAWN_MIN_SUBUNITS = "5000"
 
+# Counted per Cloudflare location, per minute. New accounts are keyed by address
+# and everything else by player; see `limited` in src/index.js for the weights.
+[[ratelimits]]
+name = "LIMITER"
+namespace_id = "7301"
+
+  [ratelimits.simple]
+  limit = 30
+  period = 60
+
 [[d1_databases]]
 binding = "DB"
 database_name = "dovefall"

@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 // Plain Node has no localStorage. A tiny in-memory shim is enough for
-// persistDeadRun/takeDeadRun, which only ever call get/set/remove.
+// persistRun/takeRun, which only ever call get/set/remove.
 const store = new Map();
 globalThis.localStorage = {
   getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -15,7 +15,7 @@ globalThis.localStorage = {
   removeItem: (k) => { store.delete(k); },
 };
 
-const { persistDeadRun, takeDeadRun } = await import('../src/deadrun.ts');
+const { persistRun, takeRun } = await import('../src/deadrun.ts');
 const { createSim, die, spawn } = await import('../src/engine/sim.ts');
 
 function deadSim(overrides = {}) {
@@ -34,8 +34,8 @@ test('a dead run round-trips through persist and take', () => {
   const gatesBefore = s.gates.map((g) => ({ x: g.x, top: g.top, drift: g.drift }));
 
   store.clear();
-  persistDeadRun(s);
-  const restored = takeDeadRun();
+  persistRun(s);
+  const restored = takeRun();
 
   assert.ok(restored, 'nothing came back');
   assert.equal(restored.phase, 'dead');
@@ -54,17 +54,19 @@ test('a dead run round-trips through persist and take', () => {
 test('taking a dead run clears it — the redirect fires this boot only', () => {
   const s = deadSim();
   store.clear();
-  persistDeadRun(s);
-  assert.ok(takeDeadRun(), 'first take should find it');
-  assert.equal(takeDeadRun(), null, 'second take found a run that should be gone');
+  persistRun(s);
+  assert.ok(takeRun(), 'first take should find it');
+  assert.equal(takeRun(), null, 'second take found a run that should be gone');
 });
 
-test('a run persisted while still alive is not taken', () => {
+test('a paused flight survives, one that never started or is a lesson does not', () => {
   const s = createSim({ mode: 'normal', seed: 1 });
-  s.phase = 'play'; // never died
   store.clear();
-  persistDeadRun(s);
-  assert.equal(store.size, 0, 'persistDeadRun wrote something for a live run');
+  persistRun(s);
+  persistRun({ ...s, phase: 'play', tutorial: true });
+  assert.equal(store.size, 0);
+  persistRun({ ...s, phase: 'play' });
+  assert.equal(takeRun()?.phase, 'play');
 });
 
 test('diedAt is rewritten to this page\'s own clock, already past RESTART_MS', async () => {
@@ -72,8 +74,8 @@ test('diedAt is rewritten to this page\'s own clock, already past RESTART_MS', a
   const s = deadSim();
   s.diedAt = 999_999_999; // whatever the OLD page's performance.now() said
   store.clear();
-  persistDeadRun(s);
-  const restored = takeDeadRun();
+  persistRun(s);
+  const restored = takeRun();
   const nowOnThisPage = performance.now();
   assert.ok(
     nowOnThisPage - restored.diedAt >= RESTART_MS,
@@ -84,16 +86,16 @@ test('diedAt is rewritten to this page\'s own clock, already past RESTART_MS', a
 test('a run older than the TTL is not resurrected', () => {
   const s = deadSim();
   store.clear();
-  persistDeadRun(s);
+  persistRun(s);
   const raw = JSON.parse(localStorage.getItem('dovefall.deadrun.v1'));
-  raw.at = Date.now() - 21 * 60_000; // just past the 20-minute TTL
+  raw.at = Date.now() - 61 * 60_000; // just past the one-hour TTL
   localStorage.setItem('dovefall.deadrun.v1', JSON.stringify(raw));
-  assert.equal(takeDeadRun(), null, 'a stale run should not come back');
+  assert.equal(takeRun(), null, 'a stale run should not come back');
 });
 
 test('corrupt or missing storage fails soft — never throws', () => {
   store.clear();
-  assert.equal(takeDeadRun(), null);
+  assert.equal(takeRun(), null);
   store.set('dovefall.deadrun.v1', 'not json at all {{{');
-  assert.equal(takeDeadRun(), null);
+  assert.equal(takeRun(), null);
 });

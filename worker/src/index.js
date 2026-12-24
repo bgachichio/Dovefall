@@ -31,7 +31,7 @@ import {
   issueSession, readSession, bearer, verifyGoogleIdToken, cleanName,
   tagFor, mintRecoveryCode, normaliseRecoveryCode, hashRecoveryCode,
 } from './auth.js';
-import { checkRun, REASONS, maxScoreForDuration } from './bounds.js';
+import { checkRun, REASONS, maxScoreForDuration, minSecondsForScore } from './bounds.js';
 import {
   verifyPaystackSignature, judgeCharge, mintPayCode,
   DEFAULT_MIN_SUBUNITS, RESPAWNS_PER_PAYMENT,
@@ -50,6 +50,7 @@ const MAX_FLAP_TICKS_BYTES = 4 * 1024;
 const SAVE_MIN_INTERVAL_S = 30;
 const LAST_SEEN_STALE_S = 86400;
 const DAILY_SLACK_S = 600;
+const MAX_BODY_BYTES = 64 * 1024;
 const DEVICE_ID_RE = /^[0-9a-fA-F-]{16,64}$/;
 
 export default {
@@ -62,6 +63,9 @@ export default {
       if (!env.DB) return fail(500, 'not_configured', 'Database binding is missing.', context);
       if (!env.SESSION_SECRET) {
         return fail(500, 'not_configured', 'Session secret is not set.', context);
+      }
+      if (Number(request.headers.get('content-length')) > MAX_BODY_BYTES) {
+        return fail(413, 'too_large', 'Request body too large.', context);
       }
       return await route(request, env, context);
     } catch (err) {
@@ -117,9 +121,20 @@ async function opsToday(db, day) {
  * saves, last-seen touches — and never the ones they would: a score, a
  * personal best, a streak. Degradation, not an outage.
  */
-async function shedding(db, day) {
+async function shedding(db, day, level = 1) {
   const row = await opsToday(db, day);
-  return Number(row?.shed) === 1;
+  return Number(row?.shed) >= level;
+}
+
+/**
+ * Refuse a caller who is writing far faster than anyone plays. The binding
+ * allows 30 units a minute and `cost` is what this call uses. A rejected run is
+ * not lost: the client keeps it and sends it again later.
+ */
+async function limit(env, key, cost = 1) {
+  if (!env.LIMITER) return;
+  const { success } = await env.LIMITER.limit({ key, delta: cost });
+  if (!success) throw new HttpError(429, 'slow_down', 'Too many requests. Try again in a minute.');
 }
 
 async function route(request, env, ctx) {
@@ -147,6 +162,13 @@ async function route(request, env, ctx) {
     }
     let player = await store.findByDeviceId(db, deviceId);
     if (!player) {
+      // Ten a minute from one address: many phones share one on a mobile network.
+      await limit(env, `new:${request.headers.get('cf-connecting-ip')}`, 3);
+      // Near the day's ceiling, existing players' scores and payments come first.
+      // A newcomer still plays; the account is made on a later visit.
+      if (await shedding(db, todayKey(), 2)) {
+        return fail(503, 'busy', 'New accounts are paused for a little while.', ctx);
+      }
       player = await store.createPlayer(db, {
         id: crypto.randomUUID(),
         deviceId,
@@ -199,7 +221,7 @@ async function route(request, env, ctx) {
   }
 
   if (path === '/v1/auth/link' && method === 'POST') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const body = await readJson(request);
     const { sub, name } = await verifyGoogleIdToken(body.id_token, env);
 
@@ -231,7 +253,7 @@ async function route(request, env, ctx) {
   // only thing that grants a balance. These two routes just read and spend it.
 
   if (path === '/v1/respawns' && method === 'GET') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     let code = player.pay_code;
     if (!code) {
       // Collisions across 32^8 are vanishingly rare but the index is UNIQUE,
@@ -239,8 +261,7 @@ async function route(request, env, ctx) {
       for (let i = 0; i < 3 && !code; i++) {
         const candidate = mintPayCode();
         try {
-          await store.setPayCode(db, player.id, candidate);
-          code = candidate;
+          code = await store.setPayCode(db, player.id, candidate);
         } catch {
           /* unique-index race; mint again */
         }
@@ -260,7 +281,7 @@ async function route(request, env, ctx) {
   }
 
   if (path === '/v1/respawns/spend' && method === 'POST') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const ok = await store.spendRespawn(db, player.id);
     const balance = ok ? (Number(player.respawns) || 0) - 1 : Number(player.respawns) || 0;
     if (!ok) return fail(409, 'no_respawns', 'No respawns left.', ctx);
@@ -270,7 +291,7 @@ async function route(request, env, ctx) {
   // ---------------------------------------------------------------- names
 
   if (path === '/v1/names/suggest' && method === 'GET') {
-    await requirePlayer(request, env, db, ctx);
+    await requirePlayer(request, env, db);
     return json({ suggestions: await suggestNames(db) }, ctx);
   }
 
@@ -321,7 +342,7 @@ async function route(request, env, ctx) {
 
   // ---------------------------------------------------------------- me
   if (path === '/v1/me' && method === 'GET') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     await maybeTouch(db, player, now);
     const bests = await store.getBests(db, player.id);
     const today = todayKey();
@@ -341,7 +362,8 @@ async function route(request, env, ctx) {
   }
 
   if (path === '/v1/me/name' && method === 'PUT') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
+    await limit(env, player.id, 5);
     const body = await readJson(request);
     const name = cleanName(body.name, '');
     if (name === '') {
@@ -358,7 +380,8 @@ async function route(request, env, ctx) {
   // take over an account.
 
   if (path === '/v1/recovery/issue' && method === 'POST') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
+    await limit(env, player.id, 5);
     const code = mintRecoveryCode();
     await store.setRecovery(db, player.id, await hashRecoveryCode(normaliseRecoveryCode(code)), now);
     return json(
@@ -397,7 +420,7 @@ async function route(request, env, ctx) {
   }
 
   if (path === '/v1/me' && method === 'DELETE') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     await store.deletePlayer(db, player.id);
     return json({ deleted: true }, ctx);
   }
@@ -408,7 +431,7 @@ async function route(request, env, ctx) {
   // epoch bump above means the evicted device is signed out, not just dropped.
 
   if (path === '/v1/devices' && method === 'GET') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const devices = await store.listDevices(db, player.id);
     const mine = bearerDevice(request);
     return json(
@@ -439,7 +462,7 @@ async function route(request, env, ctx) {
   // correctly, which is precisely what it was: the client sent no body, the
   // handler demanded one, and the button returned 400 every time it was tapped.
   if (path === '/v1/devices' && method === 'DELETE') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const body = await readJson(request).catch(() => ({}));
     const named = typeof body?.device_id === 'string' ? body.device_id.trim() : '';
 
@@ -472,13 +495,13 @@ async function route(request, env, ctx) {
 
   // ---------------------------------------------------------------- save
   if (path === '/v1/save' && method === 'GET') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const save = await store.getSave(db, player.id);
     return json({ rev: save?.rev ?? 0, blob: save?.blob ?? null }, ctx);
   }
 
   if (path === '/v1/save' && method === 'PUT') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     const body = await readJson(request, MAX_SAVE_BYTES + 1024);
     const rev = Number(body.rev);
     const blob = body.blob;
@@ -512,22 +535,22 @@ async function route(request, env, ctx) {
 
   // ---------------------------------------------------------------- runs
   if (path === '/v1/runs' && method === 'POST') {
-    const player = await requirePlayer(request, env, db, ctx);
+    const player = await requirePlayer(request, env, db);
     if (player.banned) return fail(403, 'banned', 'This account cannot submit scores.', ctx);
+    await limit(env, player.id);
 
-    const body = await readJson(request);
+    const body = await readJson(request, MAX_BODY_BYTES);
     const mode = String(body.mode || '');
     const score = Number(body.score);
     const durationMs = Number(body.duration_ms);
     const isDaily = body.is_daily === true;
-    const flapTicks = typeof body.flap_ticks === 'string' ? body.flap_ticks : null;
+    // A replay too long to keep must not cost a long flight its score.
+    const flapTicks = typeof body.flap_ticks === 'string' && body.flap_ticks.length <= MAX_FLAP_TICKS_BYTES
+      ? body.flap_ticks : null;
     const playfieldH = Number.isInteger(body.playfield_h) ? body.playfield_h : null;
     const build = typeof body.build === 'string' ? body.build.slice(0, 32) : null;
 
     if (!isMode(mode)) return fail(400, 'bad_mode', REASONS.bad_mode, ctx);
-    if (flapTicks && flapTicks.length > MAX_FLAP_TICKS_BYTES) {
-      return fail(413, 'replay_too_large', 'Replay log is too large.', ctx);
-    }
 
     const reason = checkRun({
       mode,
@@ -547,7 +570,10 @@ async function route(request, env, ctx) {
     if (!reason && isDaily && submittedSeed !== dailySeed(day)) {
       // Midnight UTC is 3 a.m. in Nairobi. A flight already in the air when the
       // day turns belongs to the day it took off.
-      dailyDay = todayKey(new Date((now - durationMs / 1000 - DAILY_SLACK_S) * 1000));
+      // The world moves at a fixed pace, so the score says how long the flight can
+      // have been. The claimed duration alone would reopen yesterday all day.
+      const flightS = Math.min(durationMs / 1000, minSecondsForScore(mode, score + 1) * 1.25);
+      dailyDay = todayKey(new Date((now - flightS - DAILY_SLACK_S) * 1000));
       const yesterday = todayKey(new Date((now - 86400) * 1000));
       if (dailyDay !== yesterday || submittedSeed !== dailySeed(yesterday)) dailyReason = 'wrong_daily_seed';
     }
@@ -705,7 +731,7 @@ function publicPlayer(p) {
   };
 }
 
-async function requirePlayer(request, env, db, ctx) {
+async function requirePlayer(request, env, db) {
   const session = await readSession(bearer(request), env);
   if (!session) throw new HttpError(401, 'unauthenticated', 'Sign in to continue.');
   const player = await store.getPlayer(db, session.playerId);

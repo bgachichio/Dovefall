@@ -14,7 +14,7 @@ import { chapterIndex } from '../engine/sim.ts';
 const W = 1080;
 const H = 1350;   // 4:5 — the tallest a feed will show without cropping
 
-export function makeShareCard(opts: {
+function makeShareCard(opts: {
   score: number; name: string; tag: string; mode: string; skin: string;
 }): Promise<Blob> {
   const c = document.createElement('canvas');
@@ -82,7 +82,7 @@ export type ShareOutcome = 'shared' | 'copied' | 'intent' | 'failed';
  *
  * A share exists to be answered. The CTA is the whole point of sending it.
  */
-export function shareText(score: number, isPb: boolean): string {
+function shareText(score: number, isPb: boolean): string {
   return isPb
     ? `New best in Dovefall: ${score}. One touch, no do-overs — think you can beat it?`
     : `I flew to ${score} in Dovefall. One touch, no do-overs — your turn.`;
@@ -104,7 +104,10 @@ export async function shareScore(opts: {
       await nav.share({ files: [file], text, url: SHARE_URL });
       return 'shared';
     }
-  } catch { /* fall through — an image is a bonus, not the mechanism */ }
+  } catch (e) {
+    // A cancelled sheet is an answer, not a failure.
+    if ((e as Error).name === 'AbortError') return 'shared';
+  }
 
   try {
     if (nav.share) {
@@ -112,7 +115,6 @@ export async function shareScore(opts: {
       return 'shared';
     }
   } catch (e) {
-    // A cancelled sheet is not a failure.
     if ((e as Error).name === 'AbortError') return 'shared';
   }
 

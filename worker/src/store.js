@@ -22,16 +22,25 @@ export async function findByDeviceId(db, deviceId) {
     .first();
 }
 
+/**
+ * One device, one player, even when a phone signs in twice at the same moment:
+ * both statements are one transaction, and the loser of the race writes nothing
+ * and is handed the winner.
+ */
 export async function createPlayer(db, { id, googleSub = null, deviceId = null, name, now }) {
-  await db
-    .prepare(
+  await db.batch([
+    db.prepare(
       `INSERT INTO players (id, google_sub, name, created_at, last_seen_at)
-       VALUES (?1, ?2, ?3, ?4, ?4)`,
-    )
-    .bind(id, googleSub, name, now)
-    .run();
-  if (deviceId) await attachDevice(db, id, deviceId, now);
-  return getPlayer(db, id);
+       SELECT ?1, ?2, ?3, ?4, ?4
+        WHERE NOT EXISTS (SELECT 1 FROM devices WHERE device_id = ?5)`,
+    ).bind(id, googleSub, name, now, deviceId),
+    db.prepare(
+      `INSERT INTO devices (device_id, player_id, first_seen, last_seen)
+       SELECT ?1, ?2, ?3, ?3 WHERE ?1 IS NOT NULL
+       ON CONFLICT(device_id) DO NOTHING`,
+    ).bind(deviceId, id, now),
+  ]);
+  return deviceId ? findByDeviceId(db, deviceId) : getPlayer(db, id);
 }
 
 /**
@@ -191,7 +200,6 @@ export async function touchLastSeen(db, playerId, now) {
   await db.prepare('UPDATE players SET last_seen_at = ?2 WHERE id = ?1').bind(playerId, now).run();
 }
 
-
 // ---------------------------------------------------------------- identity
 
 export async function setName(db, playerId, name) {
@@ -211,52 +219,57 @@ export async function findByRecoveryHash(db, hash) {
 }
 
 /**
- * Move an account onto a new device.
+ * Bring a device onto an account with its recovery code.
  *
- * Three things happen together, so they go in one batch: the code is spent, the
- * device binding moves, and the session epoch advances — which signs out the
- * old handset. That last part is the reason someone whose phone was stolen
- * bothers to do this at all.
- *
- * If the new device was already carrying a throwaway guest, it is unbound. An
- * empty guest (no sign-in, no scores, no paid hearts) is deleted outright;
- * anything else is left in place rather than quietly destroyed.
+ * The code is spent last. If anything before that fails, the player still holds
+ * a code that works, and every step can safely run again.
  */
 export async function claimRecovery(db, player, deviceId, now) {
   const squatter = await findByDeviceId(db, deviceId);
 
   // An empty throwaway guest on the new device is cleared away; one that has
-  // scores is left alone and merely loses this device. Never destroy progress.
+  // scores, or a pay code money may be on its way to, merely loses this device.
+  // Hearts already paid for come along with the phone.
   if (squatter && squatter.id !== player.id) {
     const scores = await db
       .prepare('SELECT COUNT(*) AS n FROM bests WHERE player_id = ?1')
       .bind(squatter.id)
       .first();
     const otherDevices = (await countDevices(db, squatter.id)) - 1;
-    if (!squatter.google_sub && !squatter.respawns && (scores?.n || 0) === 0 && otherDevices <= 0) {
+    if (otherDevices <= 0 && squatter.respawns > 0) {
+      await db.batch([
+        db.prepare('UPDATE players SET respawns = respawns + (SELECT respawns FROM players WHERE id = ?2) WHERE id = ?1')
+          .bind(player.id, squatter.id),
+        db.prepare('UPDATE players SET respawns = 0 WHERE id = ?1').bind(squatter.id),
+      ]);
+    }
+    if (!squatter.google_sub && !squatter.pay_code && (scores?.n || 0) === 0 && otherDevices <= 0) {
       await db.prepare('DELETE FROM players WHERE id = ?1').bind(squatter.id).run();
     }
   }
 
+  // Two phones may share an account, so the first one stays signed in. A third
+  // pushes out the one used longest ago, and that one is signed out for real.
+  const { evicted } = await attachDevice(db, player.id, deviceId, now);
   await db
     .prepare(
       `UPDATE players
-          SET recovery_hash = NULL, recovery_issued_at = NULL,
-              session_epoch = session_epoch + 1, last_seen_at = ?2
+          SET recovery_hash = NULL, recovery_issued_at = NULL, last_seen_at = ?2,
+              session_epoch = session_epoch + ?3
         WHERE id = ?1`,
     )
-    .bind(player.id, now)
+    .bind(player.id, now, evicted ? 1 : 0)
     .run();
-
-  await attachDevice(db, player.id, deviceId, now);
   return getPlayer(db, player.id);
 }
 
-
 // ---------------------------------------------------------------- respawns
 
+/** Assigned once and never replaced: money may already be on its way to it. */
 export async function setPayCode(db, playerId, code) {
-  await db.prepare('UPDATE players SET pay_code = ?2 WHERE id = ?1').bind(playerId, code).run();
+  await db.prepare('UPDATE players SET pay_code = ?2 WHERE id = ?1 AND pay_code IS NULL')
+    .bind(playerId, code).run();
+  return (await getPlayer(db, playerId))?.pay_code;
 }
 
 export async function findByPayCode(db, code) {
@@ -299,7 +312,6 @@ export async function recordPayment(db, { reference, playerId, amount, currency,
   return (results.at(-1).meta?.changes || 0) > 0;
 }
 
-
 // ---------------------------------------------------------------- devices
 
 export const MAX_DEVICES = 2;
@@ -312,7 +324,7 @@ export async function listDevices(db, playerId) {
   return results || [];
 }
 
-export async function countDevices(db, playerId) {
+async function countDevices(db, playerId) {
   const row = await db
     .prepare('SELECT COUNT(*) AS n FROM devices WHERE player_id = ?1')
     .bind(playerId)
@@ -391,7 +403,6 @@ export async function bumpEpoch(db, playerId) {
 export async function touchDevice(db, deviceId, now) {
   await db.prepare('UPDATE devices SET last_seen = ?2 WHERE device_id = ?1').bind(deviceId, now).run();
 }
-
 
 // ---------------------------------------------------------------- streaks
 

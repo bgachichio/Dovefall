@@ -826,6 +826,197 @@ describe('Dovefall in a browser', {
     await desk.close();
   });
 
+  test('journey: losing focus pauses, and Back out of Settings does not unpause', async () => {
+    const g = await real({});
+    await g.open();
+    const start = async () => {
+      await g.page.click('button:has-text("Fly")');
+      await g.page.waitForSelector('text=TAP TO FLAP');
+      await g.page.locator('canvas').dispatchEvent('pointerdown');
+    };
+    await start();
+    await g.page.evaluate(() => window.dispatchEvent(new Event('blur')));
+    await g.page.click('button:has-text("Settings")');
+    await g.page.goBack();
+    await g.page.waitForSelector('button:has-text("Back to it")');
+    const y = () => g.page.evaluate(() => window.__dovefall.sim().y);
+    const at = await y();
+    await g.page.waitForTimeout(300);
+    assert.equal(await y(), at, 'the world moved behind the pause panel');
+    await g.page.keyboard.press('Escape');
+    await g.page.waitForFunction(() => window.__dovefall.sim().countdown > 0);
+    await g.ctx.close();
+  });
+
+  test('journey: a page killed in the background comes back to the same flight', async () => {
+    const g = await real({});
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    const score = await autopilot(g.page, 3);
+    await g.open();
+    await g.page.click('button:has-text("Back to it")');
+    assert.equal(await g.page.evaluate(() => window.__dovefall.sim().score), score);
+    await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
+    assert.equal(g.sql('SELECT score FROM bests')[0].score, score);
+    await g.ctx.close();
+  });
+
+  test('journey: a slow second tab takes the flight over, it does not copy it', async () => {
+    const g = await real({});
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    await g.page.locator('canvas').dispatchEvent('pointerdown');
+    await g.page.keyboard.press('Escape');
+    const other = await g.ctx.newPage();
+    await other.goto(g.page.url(), { waitUntil: 'networkidle' });
+    await other.waitForSelector('button:has-text("Back to it")');
+    await g.page.click('button:has-text("Back to it")');
+    await g.page.waitForFunction(() => window.__dovefall.route() === 'title');
+    await other.click('button:has-text("Back to it")');
+    await other.waitForSelector('text=Fly again', { timeout: 15000 });
+    assert.equal(g.net.runs.length, 1);
+    await g.ctx.close();
+  });
+
+  test('journey: a slow send never drops a better flight, and a closed daily still counts', async () => {
+    const g = await real({});
+    await g.open();
+    const run = (score, is_daily, seed) => ({ day: new Date().toISOString().slice(0, 10), run: {
+      mode: 'normal', score, is_daily, duration_ms: 200000, seed, respawn_used: false,
+    } });
+    const other = await g.ctx.newPage(); // storage events only reach other tabs
+    await other.goto(`${base}manifest.webmanifest`);
+    const queue = (pending) => other.evaluate((p) => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      localStorage.setItem('dovefall.v1', JSON.stringify({ ...s, pending: p }));
+    }, pending);
+    await queue({ normal: run(10, false, 'D0FE'), 'daily:x': run(12, true, 'BAD1') });
+    let held = true;
+    await g.ctx.route('**/v1/runs', async (route) => {
+      if (held) { held = false; await queue({ normal: run(50, false, 'BEEF') }); }
+      return route.fallback();
+    });
+    await g.open();
+    await g.page.waitForTimeout(500);
+    assert.equal((await g.saved()).pending.normal?.run.score, 50);
+    await g.ctx.unroute('**/v1/runs');
+    await queue({ 'daily:x': run(12, true, 'BAD1') });
+    await g.open();
+    await g.page.waitForFunction(() => !Object.keys(JSON.parse(localStorage.getItem('dovefall.v1')).pending).length);
+    assert.equal(g.sql('SELECT score FROM bests')[0].score, 12);
+    await g.ctx.close();
+  });
+
+  test('journey: a slow analytics host never holds the game back', async () => {
+    const ctx = await browser.newContext(PHONE);
+    await ctx.route(/hi\.gachichio\.org/, () => { /* never answers */ });
+    const page = await ctx.newPage();
+    await page.goto(base, { waitUntil: 'commit' });
+    await page.waitForSelector('text=What shall we call you?', { timeout: 5000 });
+    await ctx.close();
+  });
+
+  test('journey: two tabs do not erase each other', async () => {
+    const g = await real({});
+    await g.open();
+    const other = await g.ctx.newPage();
+    await other.goto(g.page.url(), { waitUntil: 'networkidle' });
+    await other.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      localStorage.setItem('dovefall.v1', JSON.stringify({ ...s, feathers: 777 }));
+    });
+    await g.page.waitForTimeout(100);
+    await g.page.click('button:has-text("Settings")');
+    await g.page.click('button:has-text("Dark")');
+    const s = await g.saved();
+    assert.deepEqual([s.feathers, s.settings.theme], [777, 'dark']);
+    await g.ctx.close();
+  });
+
+  test('journey: a name chosen offline is sent later, and an offline daily is kept', async () => {
+    const g = await real({});
+    await g.open();
+    g.net.down = true;
+    await g.page.click('button:has-text("Settings")');
+    await g.page.click('button:has-text("Recovery")');
+    await g.page.fill('input >> nth=0', 'Offline Dove');
+    await g.page.click('button:has-text("That\'s me")');
+    await g.page.waitForSelector('text=Saved on this phone');
+    await g.page.evaluate(() => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      const run = (score, is_daily) => ({ day: new Date().toISOString().slice(0, 10), run: {
+        mode: 'normal', score, is_daily, duration_ms: 90000, seed: 'D0FE', respawn_used: false,
+      } });
+      localStorage.setItem('dovefall.v1', JSON.stringify({ ...s, pending: { normal: run(20, false), daily: run(9, true) } }));
+    });
+    g.net.down = false;
+    await g.open();
+    await g.page.waitForFunction(() => {
+      const s = JSON.parse(localStorage.getItem('dovefall.v1'));
+      return !s.nameUnsent && !Object.keys(s.pending).length;
+    });
+    assert.equal(g.sql('SELECT name FROM players')[0].name, 'Offline Dove');
+    assert.deepEqual(g.net.runs.map((r) => r.accepted), [true, false, true], 'a wrong-day daily is resent as an ordinary run');
+    await g.ctx.close();
+  });
+
+  test('journey: Pay copies the code first, and a tap beside the picture still flaps', async () => {
+    const g = await real({}, { viewport: { width: 700, height: 745 }, permissions: ['clipboard-read', 'clipboard-write'] });
+    await g.ctx.route('https://paystack.shop/**', (r) => r.fulfill({ body: 'paystack' }));
+    await g.open();
+    await g.page.click('button:has-text("Fly")');
+    await g.page.waitForSelector('text=TAP TO FLAP');
+    await g.page.touchscreen.tap(20, 500);
+    await g.flying();
+    await g.page.waitForSelector('text=Keep this round going', { timeout: 15000 });
+    await g.page.click('button:has-text("Keep this round going")');
+    await g.page.waitForFunction(() => !document.body.innerText.includes('····'));
+    await g.page.click('button:has-text("Pay with Paystack")');
+    await g.page.waitForURL(/paystack\.shop/);
+    await g.open();
+    assert.equal(await g.page.evaluate(() => navigator.clipboard.readText()), g.sql('SELECT pay_code FROM players')[0].pay_code);
+    await g.ctx.close();
+  });
+
+  test('journey: a phone signed out by another plays on as a new guest', async () => {
+    const g = await real({});
+    await g.open();
+    const [{ id }] = g.sql('SELECT id FROM players');
+    g.env.DB._raw.exec('DELETE FROM devices; UPDATE players SET session_epoch = session_epoch + 1');
+    await g.open();
+    await g.page.waitForTimeout(300);
+    const players = g.sql('SELECT id FROM players');
+    assert.equal(players.length, 2);
+    assert.equal(g.sql('SELECT player_id FROM devices')[0].player_id, players.find((p) => p.id !== id).id);
+    await g.ctx.close();
+  });
+
+  test('journey: nothing runs off a 320 px screen, at any text size', async () => {
+    for (const fontScale of [1, 3]) {
+      for (const lang of ['en', 'sw']) {
+        const g = await real({ bests: { normal: 12345 }, settings: { lang, fontScale, mode: 'normal' } }, { viewport: { width: 320, height: 568 } });
+        await g.open();
+        const wide = () => g.page.evaluate(() => [...document.querySelectorAll('button, .sky span')]
+          .filter((e) => e.offsetParent && getComputedStyle(e).visibility === 'visible')
+          .filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth + 1 || r.left < -1 || e.scrollWidth > e.clientWidth + 1 && e.tagName === 'BUTTON'; })
+          .map((e) => e.textContent));
+        await g.page.click('button >> nth=0');
+        await g.page.waitForFunction(() => window.__dovefall.sim());
+        assert.deepEqual(await wide(), [], `HUD, ${lang}, size ${fontScale}`);
+        await shot(g.page, `320-hud-${lang}-${fontScale}`);
+        await g.page.goBack();
+        await g.page.waitForFunction(() => window.__dovefall.route() === 'title');
+        await g.page.click('button:has-text("Settings"), button:has-text("Mipangilio")');
+        assert.deepEqual(await wide(), [], `Settings, ${lang}, size ${fontScale}`);
+        await shot(g.page, `320-settings-${lang}-${fontScale}`);
+        await g.ctx.close();
+      }
+    }
+  });
+
   test('every phone gets the same playfield, at its own resolution', async () => {
     // The claim the whole design rests on: the world is 1080x1920 everywhere.
     // A bigger phone buys a bigger PICTURE, never a bigger PLAYFIELD, so the

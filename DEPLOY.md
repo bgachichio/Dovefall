@@ -218,6 +218,10 @@ Expect `"ok": true` and a `budget` block well under 80%, then a table count of
 > The API's root path answers `{"error":"not_found"}`. That is correct: there
 > is no route at `/`, only under `/v1/`. Use `/v1/health` to check it is up.
 
+New accounts, renames and score submissions are limited per address or player by
+the `LIMITER` binding in `wrangler.toml`. Migrations here never remove data, so run
+them before the deploy, as above.
+
 ### 6b · The game
 
 ```bash
@@ -231,6 +235,9 @@ The preflight **blocks the deploy** on: the bundle being loaded by a plain
 to every laptop), a missing entry, an absolute asset path that would 404 under
 `/dovefallgame/`, a manifest naming an icon that is not there, or link previews
 pointing at a host you are not deploying to.
+
+`site/public/_headers` sets the security headers and caching. A new outside
+script or API host has to be added to its policy, or the browser will block it.
 
 **At this point the game is live and shareable on a `workers.dev` URL.** Open
 it on your phone. Everything below is the address bar.
@@ -473,7 +480,7 @@ point in the port and is cheap to re-break.
 |---|---|---|
 | 1 | ★ Mid-run, switch apps and come back | Paused, not dead. One tap resumes |
 | 2 | ★ Mid-run, lock the screen for a minute | The same. No burst of physics on return |
-| 3 | Kill the tab mid-run and reopen | Title screen, best and feathers intact |
+| 3 | Leave the tab mid-run, kill it, reopen within the hour | The same flight, paused, with a countdown on resume |
 
 ### 7d · Accounts, scores and streaks
 

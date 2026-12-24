@@ -19,7 +19,7 @@ const FONT_SCALE = [0.9, 1, 1.15, 1.3] as const;
 export type ResolvedTheme = 'light' | 'dark';
 
 /** 'auto' asks the phone, which is the setting most people never change. */
-export function resolveTheme(pref: Settings['theme']): ResolvedTheme {
+function resolveTheme(pref: Settings['theme']): ResolvedTheme {
   if (pref === 'light' || pref === 'dark') return pref;
   if (typeof matchMedia !== 'function') return 'dark';
   return matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';

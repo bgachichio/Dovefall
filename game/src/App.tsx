@@ -11,9 +11,9 @@ import {
   type Sim,
 } from './engine/sim.ts';
 import { dailySeed, randomSeed, seedCode, todayKey } from './engine/rng.ts';
-import { attachInput, startLoop, type LoopHandle } from './engine/loop.ts';
+import { attachInput, startLoop } from './engine/loop.ts';
 import { burst } from './engine/fx.ts';
-import { DAILY_MODE, VERSION } from './engine/constants.ts';
+import { DAILY_MODE, SW_COUNTDOWN_S, VERSION } from './engine/constants.ts';
 import * as api from './net/api.ts';
 import { bestFor, load, recordRun, save, setSetting } from './store.ts';
 import { Hud, CountdownOverlay } from './ui/Hud.tsx';
@@ -21,7 +21,7 @@ import { DeathPanel } from './ui/Death.tsx';
 import { Account, Credits, Leaderboard, NameScreen, Pause, Respawns, Settings, Title, Wardrobe } from './ui/Screens.tsx';
 import { buzz, gatePitch, play as playSound } from './audio.ts';
 import { applyChrome, watchSystemTheme } from './chrome.ts';
-import { forgetDeadRun, persistDeadRun, takeDeadRun } from './deadrun.ts';
+import { claimRun, persistRun, takeRun } from './deadrun.ts';
 
 type Route = 'title' | 'name' | 'run' | 'board' | 'settings' | 'credits' | 'wardrobe' | 'account' | 'respawns';
 
@@ -48,8 +48,6 @@ export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
-  const loopRef = useRef<LoopHandle | null>(null);
-  const pausedRef = useRef(false);
 
   const stored = load();
   // Computed once, at mount, never re-derived: a later render must not see
@@ -58,20 +56,23 @@ export default function App() {
   // A run that died and went to buy a heart, handed back to a fresh boot. Not
   // only on the redirect: a player who comes back by reopening the app, or whose
   // tab was reloaded, is waiting for the same thing — see deadrun.ts.
-  const [restoredDeadRun] = useState(takeDeadRun);
-  const simRef = useRef<Sim | null>(restoredDeadRun);
+  const [restored] = useState(takeRun);
+  const simRef = useRef<Sim | null>(restored);
   const [route, setRoute] = useState<Route>(
-    !stored.tutorialDone ? 'name' : justPaid || restoredDeadRun ? 'respawns' : 'title',
+    !stored.tutorialDone ? 'name'
+      : restored?.phase === 'play' ? 'run'
+        : justPaid || restored ? 'respawns' : 'title',
   );
   /** The listeners below are created once; this is how they read the live route. */
   const routeRef = useRef<Route>(route);
   routeRef.current = route;
   // Tally counts each screen as a page. Screen names only, never anything the player typed.
   useEffect(() => { window.tally?.page(`/${route}`); }, [route]);
-  const [phase, setPhase] = useState<'ready' | 'play' | 'dead'>(restoredDeadRun ? 'dead' : 'ready');
-  const [score, setScore] = useState(restoredDeadRun?.score ?? 0);
+  const [phase, setPhase] = useState<'ready' | 'play' | 'dead'>(restored?.phase ?? 'ready');
+  const [score, setScore] = useState(restored?.score ?? 0);
   const [countdown, setCountdown] = useState(0);
-  const [paused, setPaused] = useState(false);
+  const [paused, setPaused] = useState(restored?.phase === 'play');
+  const pausedRef = useRef(restored?.phase === 'play');
   const [muted, setMutedState] = useState(!stored.settings.sfx);
   const [respawns, setRespawns] = useState(stored.respawns);
   const [streaks, setStreaks] = useState({ play: stored.playStreak, daily: stored.dailyStreak });
@@ -108,7 +109,7 @@ export default function App() {
     applyChrome();
     // Taking it cleared it. Keep a copy until the run is resumed or dropped, so
     // a second reload while the payment is still landing does not lose it.
-    if (restoredDeadRun) persistDeadRun(restoredDeadRun);
+    if (restored) persistRun(restored);
     return watchSystemTheme();
   }, []);
 
@@ -175,7 +176,6 @@ export default function App() {
         });
       },
     });
-    loopRef.current = handle;
     const ro = new ResizeObserver(() => handle.resize());
     ro.observe(frame);
     window.addEventListener('resize', handle.resize);
@@ -183,7 +183,7 @@ export default function App() {
     // Game.gd did — deferring them to the tick adds up to 8 ms of latency for
     // nothing, and in a one-touch game that is the whole feel.
     const detach = attachInput(
-      canvas,
+      frame,
       // Null once dead, so Space and Enter reach the panel's own buttons.
       () => (pausedRef.current || routeRef.current !== 'run' || simRef.current?.phase === 'dead'
         ? null : simRef.current),
@@ -212,8 +212,8 @@ export default function App() {
       const atRoot = routeRef.current === 'title';
       if (atRoot) { history.back(); return; }
       history.pushState({ dovefall: true }, '');
-      if (pausedRef.current) { pausedRef.current = false; setPaused(false); return; }
       if (routeRef.current === 'run') {
+        if (pausedRef.current) { resume(); return; }
         if (simRef.current?.phase === 'play') { doPause(); return; }
         backToTitle();
         return;
@@ -228,13 +228,21 @@ export default function App() {
   // A run must never continue while the phone is in someone's pocket.
   useEffect(() => {
     const hide = () => { if (document.hidden) doPause(); };
+    const escape = (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' || routeRef.current !== 'run') return;
+      if (pausedRef.current) resume(); else doPause();
+    };
     document.addEventListener('visibilitychange', hide);
-    window.addEventListener('blur', hide);
+    window.addEventListener('pagehide', doPause);
+    window.addEventListener('blur', doPause);
+    window.addEventListener('keydown', escape);
     return () => {
       document.removeEventListener('visibilitychange', hide);
-      window.removeEventListener('blur', hide);
+      window.removeEventListener('pagehide', doPause);
+      window.removeEventListener('blur', doPause);
+      window.removeEventListener('keydown', escape);
     };
-  });
+  }, []);
 
   useEffect(() => {
     if (phase !== 'dead') { setArmed(false); return; }
@@ -247,9 +255,18 @@ export default function App() {
   }, [phase]);
 
   const doPause = useCallback(() => {
-    if (simRef.current?.phase !== 'play') return;
+    const s = simRef.current;
+    if (s?.phase !== 'play' || pausedRef.current) return;
     pausedRef.current = true;
     setPaused(true);
+    persistRun(s);
+  }, []);
+  /** Back into a moving world, with the same three beats a heart gives. */
+  const resume = useCallback(() => {
+    if (!claimRun()) { backToTitle(); return; }
+    if (simRef.current?.phase === 'play') simRef.current.countdown = SW_COUNTDOWN_S;
+    pausedRef.current = false;
+    setPaused(false);
   }, []);
 
   // --------------------------------------------------------------- runs
@@ -264,7 +281,9 @@ export default function App() {
       tutorial: opts.tutorial,
       atmos: s.settings.atmos,
     });
-    forgetDeadRun();
+    claimRun();
+    // Back at the title may have used up the entry that catches the Back gesture.
+    if (!history.state?.dovefall) history.pushState({ dovefall: true }, '');
     setIsPb(false);
     setLastStreak(null);
     setPhase('ready');
@@ -281,7 +300,7 @@ export default function App() {
   // Paystack and back — recordRun() already banked its feathers, and the
   // server already has it. Seeding this to the restored diedAt is what
   // stops the exact same death from being recorded and submitted twice.
-  const submitted = useRef(restoredDeadRun?.diedAt ?? 0);
+  const submitted = useRef(restored?.phase === 'dead' ? restored.diedAt : 0);
   useEffect(() => {
     const s = simRef.current;
     if (!s || phase !== 'dead' || submitted.current === s.diedAt) return;
@@ -325,7 +344,7 @@ export default function App() {
   // reading 'settings', so Back on settings went to settings — a button that
   // visibly did nothing. A stack is the honest structure; the mistake was
   // storing a place instead of a path.
-  const stackRef = useRef<Route[]>(restoredDeadRun ? ['run'] : []);
+  const stackRef = useRef<Route[]>(restored?.phase === 'dead' ? ['run'] : []);
   const go = useCallback((to: string) => {
     // Read the current route from the ref and push OUTSIDE the updater. React
     // is allowed to call a state updater more than once for a single update,
@@ -352,7 +371,9 @@ export default function App() {
     setMutedState(!load().settings.sfx);
   }, []);
   const backToTitle = () => {
-    forgetDeadRun();
+    claimRun();
+    pausedRef.current = false;
+    setPaused(false);
     simRef.current = null;
     stackRef.current = [];
     routeRef.current = 'title';
@@ -362,12 +383,13 @@ export default function App() {
 
   const onRespawn = useCallback(() => {
     const s = simRef.current;
-    if (!s) return;
+    if (s?.phase !== 'dead') return; // the second half of a double tap
+    if (!claimRun()) { backToTitle(); return; }
     if (s.tutorial) { s.tutRespawns -= 1; continueRun(s); return; }
     // Free, always, in kids mode. Nothing a six-year-old does in this game
     // should end with a request for money.
     if (isKids(s.mode)) { continueRun(s); return; }
-    if (respawns <= 0) { go('respawns'); return; }
+    if (respawns <= 0) { persistRun(s); go('respawns'); return; }
     setRespawns((n) => n - 1);
     api.spendRespawn().then((r) => setRespawns(r.respawns)).catch(() => { /* offline: allow it */ });
     continueRun(s);
@@ -391,13 +413,14 @@ export default function App() {
     setRespawns(newBalance);
     if (paid) window.tally?.click('purchased'); // hearts were credited: a paying customer, the strongest proof Tally can record
     const s = simRef.current;
-    if (!s || s.phase !== 'dead') return;
+    // A slow reply can land after the player has left for another run.
+    if (!s || s.phase !== 'dead' || routeRef.current !== 'respawns') return;
+    if (!claimRun()) { backToTitle(); return; }
     stackRef.current = [];
     routeRef.current = 'run';
     setRoute('run');
     setRespawns((n) => Math.max(0, n - 1));
     api.spendRespawn().then((r) => setRespawns(r.respawns)).catch(() => { /* offline: allow it */ });
-    forgetDeadRun();
     continueRun(s);
   }, []);
 
@@ -413,7 +436,7 @@ export default function App() {
           rather than spreading to the window edges. */}
       <div
         ref={frameRef}
-        className="sky absolute inset-0 flex items-center justify-center overflow-hidden"
+        className="sky absolute inset-0 touch-none flex items-center justify-center overflow-hidden"
         style={{ visibility: showGame ? 'visible' : 'hidden' }}
       >
         <div ref={stageRef} className="relative">
@@ -452,12 +475,12 @@ export default function App() {
             onRetry={() => startRun({ daily: sim.daily })}
             onHome={backToTitle}
             onRespawn={onRespawn}
-            onBuy={() => { window.tally?.click('buy-hearts'); persistDeadRun(sim); go('respawns'); }}
+            onBuy={() => { window.tally?.click('buy-hearts'); persistRun(sim); go('respawns'); }}
           />
         )}
         {paused && (
           <Pause
-            onResume={() => { pausedRef.current = false; setPaused(false); }}
+            onResume={resume}
             onQuit={backToTitle}
             go={go}
           />

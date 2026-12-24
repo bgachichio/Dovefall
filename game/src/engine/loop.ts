@@ -52,6 +52,8 @@ export function startLoop(o: LoopOptions): LoopHandle {
   let scale = 1;
   let dpr = 1;
   let lastSky = '';
+  /** Sizing a canvas wipes it, so even a paused world is owed one more picture. */
+  let blank = true;
 
   function resize(): void {
     const availW = o.frame.clientWidth;
@@ -77,6 +79,7 @@ export function startLoop(o: LoopOptions): LoopHandle {
     if (canvas.width !== bw || canvas.height !== bh) {
       canvas.width = bw;
       canvas.height = bh;
+      blank = true;
     }
   }
 
@@ -87,7 +90,11 @@ export function startLoop(o: LoopOptions): LoopHandle {
     let dt = (now - last) / 1000;
     last = now;
     if (!sim) { acc = 0; return; }
-    if (o.paused()) { acc = 0; return; }
+    if (o.paused()) {
+      acc = 0;
+      if (!blank) return;
+      dt = 0;
+    }
 
     if (dt > MAX_CATCHUP) dt = MAX_CATCHUP;
     acc += dt;
@@ -110,6 +117,7 @@ export function startLoop(o: LoopOptions): LoopHandle {
 
     g.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
     draw(g, sim, o.getSkin(), acc, dt);
+    blank = false;
 
     o.onFrame?.(sim);
   }
@@ -131,14 +139,16 @@ export function attachInput(
   onFlap?: () => void,
 ): () => void {
   const tap = (e: Event) => {
+    // Pause and mute sit on the playfield and are not a flap.
+    if (e.type === 'pointerdown' && (e.target as Element).closest('button')) return;
     const s = sim();
     if (!s) return;
     e.preventDefault();
-    if (queueFlap(s, performance.now())) onFlap?.();
+    if (queueFlap(s)) onFlap?.();
   };
   const key = (e: KeyboardEvent) => {
     if (e.code !== 'Space' && e.code !== 'ArrowUp' && e.code !== 'Enter') return;
-    if (e.repeat) return;
+    if (e.repeat || (e.code === 'Enter' && document.activeElement instanceof HTMLButtonElement)) return;
     tap(e);
   };
   el.addEventListener('pointerdown', tap, { passive: false });

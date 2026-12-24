@@ -3,7 +3,6 @@
 /* Dovefall's palette, straight from Config.gd. One source, two runtimes. */
 @theme {
   --color-ink: #0D1420;
-  --color-navy: #1F3864;
   --color-copper: #B0642A;
   --color-gold: #F0C07A;
   --color-paper: #EEF4FF;
@@ -17,7 +16,6 @@
    48 CSS px is 48 CSS px on every phone, with no viewport scaling in between.
    That is the single biggest thing the web build gets for free. */
 :root {
-  --row: 52px;
   --font-scale: 1;
   color-scheme: dark;
   /* The scrim over a paused or finished run. Fixed, never themed: it lies on

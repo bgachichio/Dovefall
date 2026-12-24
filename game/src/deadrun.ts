@@ -1,13 +1,9 @@
-// A dead run, carried across the one reload that can happen mid-death.
+// A run, carried across a page load.
 //
-// Tapping "Pay with Paystack" leaves this tab entirely — Paystack's own
-// "Redirect after payment" setting is what brings it back, but that return
-// trip is a fresh page load. The in-memory sim, gates and all, does not
-// survive that; nothing does, short of putting a copy somewhere that does.
-// This is that somewhere: a snapshot written the instant a dead run goes to buy
-// a heart, and taken by the next boot however the player got back — so the
-// credit that follows can put the player back exactly where they fell instead of just
-// updating a balance on a screen with nothing behind it.
+// Two things reload the page under a player. "Pay with Paystack" leaves this tab
+// and comes back as a fresh load, and a phone short of memory drops a tab that
+// is in the background. The run itself lives in memory, so a copy is written
+// whenever it pauses or goes to buy a heart, and the next boot takes it.
 
 import { Rng } from './engine/rng.ts';
 import { MODES, RESTART_MS } from './engine/constants.ts';
@@ -16,26 +12,42 @@ import type { Sim, Mode } from './engine/sim.ts';
 const KEY = 'dovefall.deadrun.v1';
 // Long enough to survive a slow checkout; short enough that a payment
 // abandoned hours ago does not resurrect a run nobody is coming back to.
-const TTL_MS = 20 * 60_000;
+const TTL_MS = 60 * 60_000;
 
-export function persistDeadRun(s: Sim): void {
-  if (s.phase !== 'dead') return;
+// One run, one tab. A copy opened elsewhere takes the run over; otherwise every
+// extra tab would be another try from the same score, or another heart spent.
+const OWNER = Math.random().toString(36).slice(2);
+let saved = false;
+
+export function persistRun(s: Sim): void {
+  if (s.phase === 'ready' || s.tutorial) return;
   try {
     const { m: _m, rng, ...rest } = s;
     localStorage.setItem(KEY, JSON.stringify({
       at: Date.now(),
+      owner: OWNER,
       sim: { ...rest, rng: { state: rng.state, currentSeed: rng.currentSeed } },
     }));
+    saved = true;
   } catch { /* best effort — worst case the credit only updates the balance */ }
 }
 
-/** The run was resumed or abandoned: a later boot must not bring it back. */
-export function forgetDeadRun(): void {
-  try { localStorage.removeItem(KEY); } catch { /* nothing to forget */ }
+/**
+ * The run is being resumed or abandoned: a later boot must not bring it back.
+ * False means another tab has taken it, and it is no longer this one's to fly.
+ */
+export function claimRun(): boolean {
+  if (!saved) return true;
+  saved = false;
+  try {
+    if (JSON.parse(localStorage.getItem(KEY) ?? '{}').owner !== OWNER) return false;
+    localStorage.removeItem(KEY);
+  } catch { /* storage has gone, and no other tab can read it either */ }
+  return true;
 }
 
 /** One-shot: removed whether or not it turns out to be usable. */
-export function takeDeadRun(): Sim | null {
+export function takeRun(): Sim | null {
   let raw: string | null = null;
   try {
     raw = localStorage.getItem(KEY);
@@ -55,7 +67,6 @@ export function takeDeadRun(): Sim | null {
       // so the death is already past RESTART_MS on THIS page's clock,
       // rather than reporting a wait of tens of minutes.
       diedAt: performance.now() - RESTART_MS,
-      startedAt: performance.now() - RESTART_MS,
     };
   } catch {
     return null;

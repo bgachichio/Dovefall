@@ -101,7 +101,7 @@ test('pruning is idempotent — a second run removes nothing', async () => {
 
 test('orphaned devices and saves are swept up', async () => {
   const env = makeEnv();
-  const now = Math.floor(Date.now() / 1000);
+  const now = Date.parse('2026-12-24T00:00:00Z') / 1000; // the day's first run
   const db = env.DB._raw;
   db.prepare("INSERT INTO players (id, name, created_at, last_seen_at) VALUES ('alive','A',0,0)").run();
   // Insert orphans directly, bypassing the FK the way a partial failure would.
@@ -170,14 +170,13 @@ test('health exposes the budget without a dashboard hunt', async () => {
 
 test('past 80% the non-essential writes stop and the essential ones do not', async () => {
   const env = makeEnv();
+  const { token } = await guest(env);
+  env.DB = { ...env.DB }; // a new isolate, with nothing cached
   const now = Math.floor(Date.now() / 1000);
   const day = new Date(now * 1000).toISOString().slice(0, 10);
-  // The shed flag is cached for 60s per binding — that staleness is deliberate
-  // in production — so it is set before the first request rather than midway.
   env.DB._raw
-    .prepare('INSERT INTO ops (day, est_writes, shed, updated_at) VALUES (?,?,1,?)')
+    .prepare('INSERT INTO ops (day, est_writes, shed, updated_at) VALUES (?,?,2,?)')
     .run(day, LIMITS.d1_rows_written, now);
-  const { token } = await guest(env);
 
   // Establish a best directly, so the flag is already live for every request.
   env.DB._raw
@@ -194,6 +193,8 @@ test('past 80% the non-essential writes stop and the essential ones do not', asy
     env.DB._raw.prepare('SELECT COUNT(*) AS n FROM rejects').get().n, before,
     'but logging it is shed',
   );
+  const newcomer = await call(worker, env, 'POST', '/v1/auth/guest', { body: { device_id: 'aaaaaaaa-0000-4000-8000-000000000000' } });
+  assert.equal(newcomer.status, 503, 'and so are new accounts');
 
   // Essential: a personal best still lands.
   const good = await call(worker, env, 'POST', '/v1/runs', {
@@ -208,12 +209,13 @@ test('past 80% the non-essential writes stop and the essential ones do not', asy
 
 test('the save window widens rather than closing when shedding', async () => {
   const env = makeEnv();
+  const { token } = await guest(env);
+  env.DB = { ...env.DB }; // a new isolate, with nothing cached
   const now = Math.floor(Date.now() / 1000);
   const day = new Date(now * 1000).toISOString().slice(0, 10);
   env.DB._raw
     .prepare('INSERT INTO ops (day, est_writes, shed, updated_at) VALUES (?,?,1,?)')
     .run(day, LIMITS.d1_rows_written, now);
-  const { token } = await guest(env);
 
   await call(worker, env, 'PUT', '/v1/save', { token, body: { rev: 1, blob: 'a' } });
 

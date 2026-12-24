@@ -69,7 +69,7 @@
     #rotate small { color: rgba(238,244,255,.55); font-size: 13px; }
   </style>
   <!-- Tally: first-party visit counts, no cookies (hi.gachichio.org). Open https://hi.gachichio.org/off once to exclude your own browser. -->
-  <script defer src="https://hi.gachichio.org/t.js"></script>
+  <script async src="https://hi.gachichio.org/t.js"></script>
 </head>
 <body>
   <script type="module" src="/src/main.tsx"></script>
@@ -81,31 +81,5 @@
     <p>Turn your phone upright</p>
     <small>Dovefall is played in portrait.</small>
   </div>
-
-  <script>
-    // Dovefall plays on anything with a pointer: a finger, a mouse, or the
-    // space bar. The one case still worth intercepting is a PHONE held
-    // sideways, where the playfield would be pillarboxed down to a strip and
-    // every control would fall under the 44 px touch floor.
-    //
-    // A desktop window that is merely short is not that case — it gets the
-    // game, pillarboxed, which is exactly what a portrait game looks like on a
-    // landscape screen.
-    (function () {
-      function mq(q) { return typeof matchMedia === 'function' && matchMedia(q).matches; }
-      var touchFirst = mq('(pointer: coarse)') && mq('(hover: none)')
-        && (navigator.maxTouchPoints || 0) > 0;
-
-      var t = null;
-      function check() {
-        var cramped = touchFirst && innerHeight < 480 && innerWidth > innerHeight;
-        document.body.classList.toggle('cramped', cramped);
-        if (cramped) dispatchEvent(new Event('blur'));   // pauses the run
-      }
-      addEventListener('resize', function () { clearTimeout(t); t = setTimeout(check, 60); });
-      addEventListener('orientationchange', check);
-      check();
-    }());
-  </script>
 </body>
 </html>

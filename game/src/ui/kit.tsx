@@ -50,7 +50,7 @@ export function Button({ children, onClick, primary, disabled, small }: {
       disabled={disabled}
       className={[
         'w-full rounded-2xl px-6 font-medium transition-colors',
-        small ? 'min-h-11 text-sm' : 'min-h-13 text-base',
+        small ? 'text-sm' : 'text-base',
         primary
           ? 'bg-copper text-white hover:bg-copper/90 active:bg-copper/80'
           : 'bg-slot-2 text-paper hover:bg-slot-2/80 active:bg-slot',
@@ -72,6 +72,13 @@ export const Note = ({ children }: { children: ReactNode }) => (
   <p className="my-2 text-sm leading-relaxed text-dim">{children}</p>
 );
 
+/** What just happened, kept in view however far down the screen has scrolled. */
+export const Status = ({ children }: { children: ReactNode }) => (
+  <p role="status" className={children ? 'sticky bottom-0 my-2 rounded-xl bg-paper px-4 py-3 text-sm text-ink' : ''}>
+    {children}
+  </p>
+);
+
 export const Stack = ({ children }: { children: ReactNode }) => (
   <div className="flex flex-col gap-2.5">{children}</div>
 );
@@ -85,7 +92,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
   return (
     <div className="flex flex-col gap-1.5">
       <div className="text-[0.95rem]">{label}</div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         {options.map((o) => (
           <button
             key={String(o.value)}
@@ -93,7 +100,7 @@ export function Choice<T extends string | number>({ label, options, value, onCha
             onClick={() => { play('tap'); onChange(o.value); }}
             style={{ minHeight: 44 }}
             className={[
-              'flex-1 rounded-xl px-2 text-sm transition-colors',
+              'min-w-fit flex-1 whitespace-nowrap rounded-xl px-2 text-sm transition-colors',
               'cursor-pointer',
               o.value === value
                 ? 'bg-copper text-white'

@@ -62,10 +62,10 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
   const lefty = load().settings.lefthand;
 
   return (
-    <div className="pointer-events-none absolute inset-0 select-none
+    <div className="pointer-events-none absolute inset-0 select-none @container
                     pt-[max(0.6rem,env(safe-area-inset-top))]">
-      <div className={`flex items-start justify-between px-3 ${lefty ? 'flex-row-reverse' : ''}`}>
-        <div className="flex items-center gap-3">
+      <div className={`flex items-start justify-between px-[12px] ${lefty ? 'flex-row-reverse' : ''}`}>
+        <div className="flex items-center gap-[8px]">
           <button
             type="button"
             onClick={onMute}
@@ -78,7 +78,7 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
           </button>
           <span
             key={score}
-            className={`font-display text-3xl font-bold tabular-nums ${score > 0 ? 'pop' : ''}
+            className={`font-display text-[clamp(18px,7.5cqw,30px)] font-bold tabular-nums ${score > 0 ? 'pop' : ''}
                         ${best > 0 && score > best ? 'text-gold' : ''}`}
             style={HUD_OUTLINE}
           >
@@ -86,12 +86,12 @@ export function Hud({ sim, score, best, streak, top10, muted, onMute, onPause }:
           </span>
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="font-display text-3xl font-bold tabular-nums text-dim" style={HUD_OUTLINE}>
+        <div className="flex items-center gap-[8px]">
+          <span className="font-display text-[clamp(18px,7.5cqw,30px)] font-bold tabular-nums text-dim" style={HUD_OUTLINE}>
             {pad5(best)}
           </span>
           {top10 && (
-            <span className="rounded-md bg-gold px-2 py-1 text-center font-display text-[10px]
+            <span className="rounded-md bg-gold px-[6px] py-[4px] text-center @max-[359px]:hidden font-display text-[10px]
                              font-bold leading-tight text-ink">TOP<br />10</span>
           )}
           <button

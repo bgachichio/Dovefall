@@ -32,6 +32,10 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // A new build takes over on the next launch, not once every tab is closed.
+        skipWaiting: true,
+        clientsClaim: true,
+        sourcemap: false,
         globPatterns: ['**/*.{js,css,html,png,svg,woff2}'],
         // The API is never cached: a leaderboard from yesterday is worse than
         // no leaderboard, and the game already works with neither.
@@ -41,6 +45,5 @@ export default defineConfig({
   ],
   build: {
     target: 'es2022',
-    sourcemap: true,
   },
 });

@@ -49,12 +49,12 @@ export async function prune(db, now) {
   }
 
   // Rows orphaned by an older schema or a partial failure. The foreign keys
-  // cascade on a normal delete, so this is usually zero — cheap insurance.
+  // cascade on a normal delete, so this is usually zero. Each reads a whole table, so once a day.
   const orphans = [
     ['orphan_devices', 'DELETE FROM devices WHERE rowid IN (SELECT d.rowid FROM devices d LEFT JOIN players p ON p.id = d.player_id WHERE p.id IS NULL LIMIT ?1)'],
     ['orphan_saves',   'DELETE FROM saves   WHERE rowid IN (SELECT s.rowid FROM saves   s LEFT JOIN players p ON p.id = s.player_id WHERE p.id IS NULL LIMIT ?1)'],
   ];
-  for (const [name, sql] of orphans) {
+  for (const [name, sql] of new Date(now * 1000).getUTCHours() === 0 ? orphans : []) {
     if (budget <= 0) break;
     const res = await db.prepare(sql).bind(budget).run();
     const n = Number(res?.meta?.changes) || 0;
@@ -80,49 +80,34 @@ export async function measure(db, now) {
   const midnight = Math.floor(new Date(`${day}T00:00:00Z`).getTime() / 1000);
   const hoursElapsed = Math.max(0, (now - midnight) / 3600);
 
-  const row = await db
-    .prepare(
-      `SELECT
-         (SELECT COUNT(*) FROM players WHERE created_at   >= ?1) AS new_players,
-         (SELECT COUNT(*) FROM bests   WHERE achieved_at  >= ?1) AS bests,
-         (SELECT COUNT(*) FROM daily   WHERE achieved_at  >= ?1) AS daily,
-         (SELECT COUNT(*) FROM saves   WHERE updated_at   >= ?1) AS saves,
-         (SELECT COUNT(*) FROM rejects WHERE at           >= ?1) AS rejects,
-         (SELECT COUNT(*) FROM payments WHERE at          >= ?1) AS payments,
-         (SELECT COUNT(*) FROM players)  AS total_players,
-         (SELECT COUNT(*) FROM bests)    AS total_bests,
-         (SELECT COUNT(*) FROM daily)    AS total_daily`,
-    )
-    .bind(midnight)
-    .first();
+  // One pass per table gives both the day's rows and the total.
+  const count = (table, at) =>
+    db.prepare(`SELECT COUNT(*) AS total, COALESCE(SUM(${at} >= ?1), 0) AS today FROM ${table}`).bind(midnight).first();
+  const [players, bests, daily, saves, rejects, payments] = await Promise.all([
+    count('players', 'created_at'), count('bests', 'achieved_at'), count('daily', 'achieved_at'),
+    count('saves', 'updated_at'), count('rejects', 'at'), count('payments', 'at'),
+  ]);
 
-  // Each logical write touches the table plus any index covering a written
-  // column, so the row count understates the billed rows. Two is the honest
-  // multiplier for this schema (bests and daily each carry one covering index).
-  const INDEX_FACTOR = 2;
-  const observedWrites =
-    ((Number(row?.new_players) || 0) +
-      (Number(row?.bests) || 0) +
-      (Number(row?.daily) || 0) +
-      (Number(row?.saves) || 0) +
-      (Number(row?.rejects) || 0) +
-      (Number(row?.payments) || 0)) * INDEX_FACTOR;
+  // D1 bills every index a write touches. A new player is a player row, a device
+  // row and the indexes on both; everything else is a row and at most two.
+  const observedWrites = players.today * 8
+    + (bests.today + daily.today + saves.today + rejects.today + payments.today) * 3;
 
   const projectedWrites = projectDaily(observedWrites, hoursElapsed);
 
   // Reads are dominated by board fetches, which we cannot count from rows.
   // Approximate from active players; the number exists to spot an order-of-
   // magnitude change, not to be exact.
-  const observedReads = (Number(row?.total_players) || 0) * 20;
+  const observedReads = players.total * 20;
   const projectedReads = projectDaily(observedReads, hoursElapsed);
 
   // ~300 bytes a row is measured from the schema's actual column widths.
   const estBytes =
-    ((Number(row?.total_players) || 0) +
-      (Number(row?.total_bests) || 0) +
-      (Number(row?.total_daily) || 0)) * 300;
+    (players.total + bests.total + daily.total) * 300;
 
-  const shed = shouldShed(projectedWrites) ? 1 : 0;
+  // 1: on course to run out, so drop what nobody would miss. 2: nearly out, so
+  // new accounts wait too. A burst of sign-ups alone is only ever a forecast.
+  const shed = shouldShed(observedWrites) ? 2 : shouldShed(projectedWrites) ? 1 : 0;
 
   await db
     .prepare(

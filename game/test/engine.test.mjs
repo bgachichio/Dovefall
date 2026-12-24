@@ -150,7 +150,7 @@ test('a harder mode is harder in every direction', () => {
 // ------------------------------------------------------------------ the run
 test('a dove left alone falls, hits the floor and dies', () => {
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   assert.equal(s.phase, 'play');
   for (let i = 0; i < 2000 && s.phase === 'play'; i++) step(s, i * 8);
   assert.equal(s.phase, 'dead');
@@ -160,11 +160,11 @@ test('a dove left alone falls, hits the floor and dies', () => {
 
 test('a flap arrests the fall on the very next tick', () => {
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   for (let i = 0; i < 40; i++) step(s, i);
   const falling = s.vy;
   assert.ok(falling > 0, 'gravity is working');
-  queueFlap(s, 0);
+  queueFlap(s);
   step(s, 0);
   assert.ok(s.vy < 0, 'and the tap reverses it immediately');
   assert.equal(s.vy, -MODES.normal.flap + MODES.normal.grav * FIXED);
@@ -174,12 +174,12 @@ test('an autopilot can score, and the same seed scores the same', () => {
   // Fly to the middle of the next gap. Not clever, just deterministic.
   function play(seed) {
     const s = createSim({ seed });
-    queueFlap(s, 0);
+    queueFlap(s);
     for (let i = 0; i < 40_000 && s.phase === 'play'; i++) {
       const next = s.gates.find((g) => !g.passed);
       if (next) {
         const target = next.top + next.gap * 0.5;
-        if (s.y > target && s.vy > -80) queueFlap(s, i);
+        if (s.y > target && s.vy > -80) queueFlap(s);
       }
       step(s, i * 8);
     }
@@ -192,9 +192,9 @@ test('an autopilot can score, and the same seed scores the same', () => {
 
 test('the replay blob is the flap ticks, and it is small', () => {
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   for (let i = 0; i < 1200 && s.phase === 'play'; i++) {
-    if (i % 24 === 0) queueFlap(s, i);
+    if (i % 24 === 0) queueFlap(s);
     step(s, i * 8);
   }
   const blob = replayBlob(s);
@@ -205,7 +205,7 @@ test('the replay blob is the flap ticks, and it is small', () => {
 
 test('continuing clears the sky ahead, or the player pays and dies to the same gate', () => {
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   for (let i = 0; i < 3000 && s.phase === 'play'; i++) step(s, i * 8);
   assert.equal(s.phase, 'dead');
 
@@ -245,16 +245,16 @@ test('a flap reports itself, so feedback can fire on the input event', () => {
   // per-tick event list, which step() clears before anyone reads it — so the
   // flap was silent. queueFlap now returns whether it took one.
   const s = createSim({ seed: 0xd0fe });
-  assert.equal(queueFlap(s, 0), true, 'the first tap starts the run and flaps');
+  assert.equal(queueFlap(s), true, 'the first tap starts the run and flaps');
   assert.equal(s.phase, 'play');
-  assert.equal(queueFlap(s, 0), true, 'and so does the next');
+  assert.equal(queueFlap(s), true, 'and so does the next');
 
   s.phase = 'dead';
-  assert.equal(queueFlap(s, 0), false, 'a dead dove does not flap');
+  assert.equal(queueFlap(s), false, 'a dead dove does not flap');
 
   s.phase = 'play';
   s.countdown = 2;
-  assert.equal(queueFlap(s, 0), false, 'nor does one waiting on a countdown');
+  assert.equal(queueFlap(s), false, 'nor does one waiting on a countdown');
 });
 
 test('the respawn countdown freezes the world, t included', () => {
@@ -262,7 +262,7 @@ test('the respawn countdown freezes the world, t included', () => {
   // so letting it advance would move the gates while the player watches a
   // number count down — the one moment they are promised nothing changes.
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   for (let i = 0; i < 400; i++) step(s, i * 8);
   continueRun(s);
 
@@ -284,7 +284,7 @@ test('the countdown lands on exactly zero, not a float short of it', () => {
   // some tick after it — a few extra ticks would let Math.max's own clamp
   // paper over the bug once the residue goes negative, and prove nothing.
   const s = createSim({ seed: 0xd0fe });
-  queueFlap(s, 0);
+  queueFlap(s);
   for (let i = 0; i < 400; i++) step(s, i * 8);
   continueRun(s);
 
@@ -304,7 +304,7 @@ test('input is ignored for RESTART_MS after a death', () => {
 test('the chapter cross-fade takes CROSSFADE_S, not a hard-coded number', () => {
   const s = createSim({ seed: 0xd0fe });
   s.palT = 0;
-  queueFlap(s, 0);
+  queueFlap(s);
   const ticks = Math.round(CROSSFADE_S / FIXED);
   for (let i = 0; i < ticks - 2; i++) step(s, i * 8);
   assert.ok(s.palT < 1, `still fading after ${ticks - 2} ticks`);
@@ -355,7 +355,7 @@ test('every opening overlaps the last by more than a dove', () => {
 test('threading a gate closely pays a second feather, and never a point', () => {
   const pass = (clearance) => {
     const s = createSim({ seed: 1, atmos: 0 });
-    queueFlap(s, 0);
+    queueFlap(s);
     step(s, 0);
     s.hz = [];
     s.vy = 0;

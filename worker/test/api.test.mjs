@@ -169,14 +169,15 @@ test('a daily run must carry the day’s seed', async () => {
   assert.equal(right.json.daily_best, true);
 });
 
-test('an oversized replay log is refused', async () => {
+test('a replay log too long to keep does not cost the run its score', async () => {
   const env = makeEnv();
   const { token } = await guest(env);
   const r = await call(worker, env, 'POST', '/v1/runs', {
     token,
     body: goodRun({ flap_ticks: 'A'.repeat(5000) }),
   });
-  assert.equal(r.status, 413);
+  assert.equal(r.json.accepted, true);
+  assert.equal(env.DB._raw.prepare('SELECT COUNT(*) AS n FROM bests').get().n, 1);
 });
 
 // ------------------------------------------------------------------ boards
