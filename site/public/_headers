@@ -4,7 +4,7 @@
   X-Frame-Options: SAMEORIGIN
 
 /dovefallgame/*
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://hi.gachichio.org; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://hi.gachichio.org https://dovefall-api.bgkaranja.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://hi.gachichio.org https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://hi.gachichio.org https://dovefall-api.bgkaranja.workers.dev; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'
 
 /dovefallgame/assets/*
   Cache-Control: public, max-age=86400
