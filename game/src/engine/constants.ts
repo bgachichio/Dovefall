@@ -249,7 +249,7 @@ export const STRINGS = {
 		"clipped": "Clipped", "down": "Down", "unranked": "off the board",
 		"tapflap": "TAP TO FLAP", "clickflap": "CLICK TO FLAP", "orspace": "or press space",
 		"alltime": "All time", "you": "You", "saved": "Saved",
-		"noflights": "Nobody has flown here yet.", "nonet": "No connection. Everything you have flown is safe on this phone.",
+		"nohearts": "Paid but no hearts? Email us", "noflights": "Nobody has flown here yet.", "nonet": "No connection. Everything you have flown is safe on this phone.",
 		"offline": "Offline — make one up instead.",
 	},
 	"sw": {
@@ -284,7 +284,7 @@ export const STRINGS = {
 		"clipped": "Umegusa", "down": "Umeanguka", "unranked": "nje ya ubao",
 		"tapflap": "GUSA ILI KURUKA", "clickflap": "BOFYA ILI KURUKA", "orspace": "au bonyeza space",
 		"alltime": "Wakati wote", "you": "Wewe", "saved": "Imehifadhiwa",
-		"noflights": "Bado hakuna aliyeruka hapa.", "nonet": "Hakuna mtandao. Kila ulichoruka kipo salama kwenye simu hii.",
+		"nohearts": "Umelipa bila mioyo? Tuandikie", "noflights": "Bado hakuna aliyeruka hapa.", "nonet": "Hakuna mtandao. Kila ulichoruka kipo salama kwenye simu hii.",
 		"offline": "Nje ya mtandao — buni jina lako.",
 	},
 } as const;

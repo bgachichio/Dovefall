@@ -974,6 +974,15 @@ describe('Dovefall in a browser', {
     await g.page.waitForSelector('text=Keep this round going', { timeout: 15000 });
     await g.page.click('button:has-text("Keep this round going")');
     await g.page.waitForFunction(() => !document.body.innerText.includes('····'));
+    const cdp = await g.ctx.newCDPSession(g.page);
+    await cdp.send('Page.enable');
+    const mail = new Promise((done) => cdp.on('Page.frameRequestedNavigation', (e) => done(e.url)));
+    await g.page.locator('button:has-text("Paid but no hearts")').scrollIntoViewIfNeeded();
+    await shot(g.page, 'respawns-help');
+    await g.page.click('button:has-text("Paid but no hearts")');
+    const url = decodeURIComponent(await mail);
+    assert.match(url, /^mailto:brian@gachichio\.org\?/);
+    assert.ok(url.includes(g.sql('SELECT pay_code FROM players')[0].pay_code), 'the email carries the pay code');
     await g.page.click('button:has-text("Pay with Paystack")');
     await g.page.waitForURL(/paystack\.shop/);
     await g.open();

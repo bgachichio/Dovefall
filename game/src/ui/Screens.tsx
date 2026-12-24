@@ -361,8 +361,14 @@ export function Respawns({ onBack, justPaid, waiting, onCredited }: {
               you straight back here, already credited. If it doesn't, tap
               “{t('ihavepaid')}” — nothing is lost in the meantime.</>}
       </Note>
-      <Note>Paid and no hearts came? Send your Paystack reference to @bgachichio on X.</Note>
-      <Link href="https://x.com/bgachichio">@bgachichio</Link>
+      <Button
+        onClick={() => {
+          const body = `My pay code: ${info?.payCode ?? ''}\nMy Paystack reference: `;
+          location.href = `mailto:brian@gachichio.org?subject=${encodeURIComponent('Dovefall: paid but no hearts')}&body=${encodeURIComponent(body)}`;
+        }}
+      >
+        {t('nohearts')}
+      </Button>
     </Screen>
   );
 }
