@@ -10,6 +10,8 @@ const GAME = 'https://play.gachichio.org/dovefallgame/';
 const API = 'https://dovefall-api.bgkaranja.workers.dev';
 
 const proxy = process.env.HTTPS_PROXY;
+let token = '';
+let ask;
 const browser = await chromium.launch(proxy ? { proxy: { server: proxy } } : {});
 try {
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage();
@@ -18,10 +20,11 @@ try {
   page.on('pageerror', (e) => errors.push(e.message));
   const tap = (name) => page.click(`button:has-text("${name}")`);
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('dovefall.v1')));
-  const ask = async (path, token) => {
-    const r = await fetch(API + path, token ? { headers: { authorization: `Bearer ${token}` } } : {});
+  // From the page, as the game does: Node's own fetch gives up on a slow line.
+  ask = (path, auth, method = 'GET') => page.evaluate(async ([url, auth, method]) => {
+    const r = await fetch(url, { method, headers: auth ? { authorization: `Bearer ${auth}` } : {} });
     return { status: r.status, body: await r.json() };
-  };
+  }, [API + path, auth, method]);
   const onBoard = async (tag) => (await ask('/v1/board/normal?limit=100')).body.entries.some((e) => e.tag === tag);
   const fall = async () => {
     await page.waitForSelector('text=TAP TO FLAP');
@@ -31,6 +34,8 @@ try {
   };
 
   await page.goto(GAME);
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('dovefall.v1') ?? '{}').token, null, { timeout: 20000 });
+  ({ token } = await saved());
   await page.fill('input', 'Delete Test');
   await tap("That's me");
   await fall(); // the lesson
@@ -41,7 +46,8 @@ try {
   assert.equal((await sent).status(), 200, 'the score was not saved');
   await tap('Back');
 
-  const { token, tag, installId } = await saved();
+  const { tag, installId } = await saved();
+  assert.equal((await saved()).token, token);
   const before = await ask('/v1/me', token);
   assert.equal(before.status, 200);
   console.log(`made    ${before.body.player.name} ${tag} (${before.body.player.id}), ${before.body.bests.length} best score, on the board: ${await onBoard(tag)}`);
@@ -58,7 +64,13 @@ try {
   assert.deepEqual([left.name, left.tag, left.token, left.bests, left.feathers], ['', '', '', {}, 0], 'the phone still knows the player');
   assert.notEqual(left.installId, installId);
   assert.deepEqual(errors, []);
+  token = '';
   console.log('deleted: gone from the server, the leaderboard and this browser');
 } finally {
+  // Whatever went wrong, leave no test player on the public board.
+  if (token) {
+    const r = await ask('/v1/me', token, 'DELETE').catch((e) => ({ status: e.message }));
+    console.log(r.status === 200 || r.status === 401 ? 'stopped early: the test account was cleaned up' : `stopped early, and "Delete Test" is still there (${r.status})`);
+  }
   await browser.close();
 }
