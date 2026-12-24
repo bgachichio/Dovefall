@@ -1020,7 +1020,8 @@ describe('Dovefall in a browser', {
     await g.crash();
     g.net.down = true;
     await g.page.click('button:has-text("Keep flying")');
-    await g.flying();
+    // The old panel can outlive the tap by a frame, and is not the second death.
+    await g.page.waitForSelector('text=Fly again', { state: 'detached' });
     await g.page.waitForSelector('text=Fly again', { timeout: 15000 });
     await g.open();
     await g.crash();
